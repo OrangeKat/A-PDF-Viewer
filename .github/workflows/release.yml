@@ -92,18 +92,14 @@ jobs:
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Fetch the matching pdfium binary (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
+      - name: Fetch the matching pdfium binary
+        shell: bash
         run: |
-          $url = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F$($env:PDFIUM_BUILD)/pdfium-win-x64.zip"
-          curl.exe -fL -o pdfium.zip $url
-          Expand-Archive -Path pdfium.zip -DestinationPath pdfium -Force
-
-      - name: Fetch the matching pdfium binary (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          curl -fL -o pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-linux-x64.tgz"
+          case "${{ matrix.platform }}" in
+            windows-x64) PDFIUM_ASSET=pdfium-win-x64.tgz ;;
+            *)           PDFIUM_ASSET=pdfium-linux-x64.tgz ;;
+          esac
+          curl -fL -o pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/${PDFIUM_ASSET}"
           mkdir -p pdfium
           tar xzf pdfium.tgz -C pdfium
 

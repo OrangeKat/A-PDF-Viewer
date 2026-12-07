@@ -38,16 +38,10 @@ echo "==> copying binary"
 cp "target/release/$BINARY" "$STAGE/$BINARY"
 
 echo "==> fetching pdfium (build $PDFIUM_KIND @$PDFIUM_BUILD)"
-if [ "$PLATFORM" = "windows-x64" ]; then
-    curl -fL -o /tmp/pdfium-dist.zip \
-        "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-${PDFIUM_KIND}.zip"
-    unzip -o /tmp/pdfium-dist.zip -d /tmp/pdfium-dist
-else
-    curl -fL -o /tmp/pdfium-dist.tgz \
-        "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-${PDFIUM_KIND}.tgz"
-    tar xzf /tmp/pdfium-dist.tgz -C /tmp/pdfium-dist --one-top-level 2>/dev/null || \
-        mkdir -p /tmp/pdfium-dist && tar xzf /tmp/pdfium-dist.tgz -C /tmp/pdfium-dist
-fi
+curl -fL -o /tmp/pdfium-dist.tgz \
+    "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-${PDFIUM_KIND}.tgz"
+mkdir -p /tmp/pdfium-dist
+tar xzf /tmp/pdfium-dist.tgz -C /tmp/pdfium-dist
 cp /tmp/pdfium-dist/lib/libpdfium.* "$STAGE/libs/"
 
 cp README.md "$STAGE/"
