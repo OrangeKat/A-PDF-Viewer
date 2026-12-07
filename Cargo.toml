@@ -1,0 +1,21 @@
+[package]
+name = "pdf-viewer"
+version = "0.1.0"
+edition = "2024"
+description = "A minimal, fast, keyboard-first PDF viewer built with GPUI and Pdfium"
+publish = false
+
+[dependencies]
+anyhow = "1"
+
+# Zed's GPU-accelerated UI framework.
+gpui = "0.2.2"
+
+# Chrome's PDF engine, via Rust bindings. The native `pdfium` library is
+# loaded at runtime (see src/pdf/pdfium.rs and the README for where to get it).
+pdfium-render = "0.9"
+
+# Only used to wrap raw BGRA bytes into `image::Frame`s for gpui.
+# Pinned to match gpui's own `image` dependency so both share one copy.
+image = "0.25"
+
