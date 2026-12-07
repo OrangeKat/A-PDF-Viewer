@@ -106,14 +106,15 @@ jobs:
       - name: Stage the portable package
         shell: bash
         run: |
-          BINARY=apv
-          if [ "${{ matrix.platform }}" = "windows-x64" ]; then
-            BINARY=apv.exe
-          fi
           STAGE="stage/${{ matrix.platform }}"
           mkdir -p "$STAGE/libs"
-          cp "target/${{ matrix.target }}/release/$BINARY" "$STAGE/$BINARY"
-          cp pdfium/lib/libpdfium.* "$STAGE/libs/"
+          if [ "${{ matrix.platform }}" = "windows-x64" ]; then
+            cp "target/${{ matrix.target }}/release/apv.exe" "$STAGE/apv.exe"
+            cp pdfium/bin/pdfium.dll "$STAGE/libs/"
+          else
+            cp "target/${{ matrix.target }}/release/apv" "$STAGE/apv"
+            cp pdfium/lib/libpdfium.* "$STAGE/libs/"
+          fi
           cp README.md "$STAGE/"
 
       - name: Build the Windows installer

@@ -42,7 +42,12 @@ curl -fL -o /tmp/pdfium-dist.tgz \
     "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-${PDFIUM_KIND}.tgz"
 mkdir -p /tmp/pdfium-dist
 tar xzf /tmp/pdfium-dist.tgz -C /tmp/pdfium-dist
-cp /tmp/pdfium-dist/lib/libpdfium.* "$STAGE/libs/"
+if [ "$PLATFORM" = "windows-x64" ]; then
+    # Windows archives put the runtime DLL in bin/.
+    cp /tmp/pdfium-dist/bin/pdfium.dll "$STAGE/libs/"
+else
+    cp /tmp/pdfium-dist/lib/libpdfium.* "$STAGE/libs/"
+fi
 
 cp README.md "$STAGE/"
 
