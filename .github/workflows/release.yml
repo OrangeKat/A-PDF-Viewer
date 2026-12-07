@@ -132,7 +132,7 @@ jobs:
 
       - name: Zip the package (Linux)
         if: runner.os == 'Linux'
-        run: zip -r ${{ matrix.platform }}.zip stage/${{ matrix.platform }}
+        run: (cd stage/linux-x64 && zip -r ../../linux-x64.zip .)
 
       - name: Assemble the upload folder
         shell: bash
