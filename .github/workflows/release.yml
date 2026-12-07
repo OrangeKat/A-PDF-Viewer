@@ -33,9 +33,12 @@ jobs:
     outputs:
       version: ${{ steps.compute.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      # actions/checkout initializes a SHA-1 repo before fetching, which
+      # cannot clone this repository (it's SHA-256). A plain `git clone`
+      # negotiates the object format with the server.
+      - name: Checkout (object-format safe)
+        shell: bash
+        run: git clone --quiet --branch "${GITHUB_REF_NAME}" "https://github.com/${GITHUB_REPOSITORY}.git" .
       - id: compute
         name: Compute the git-derived version
         run: |
@@ -70,10 +73,11 @@ jobs:
             platform: linux-x64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # build.rs derives the version from tag/commit counts.
-          fetch-depth: 0
+      # See the version job: plain `git clone` because the repository is
+      # SHA-256 and actions/checkout cannot fetch it.
+      - name: Checkout (object-format safe)
+        shell: bash
+        run: git clone --quiet --branch "${GITHUB_REF_NAME}" "https://github.com/${GITHUB_REPOSITORY}.git" .
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -93,7 +97,8 @@ jobs:
         run: |
           if [ "${{ matrix.platform }}" = "windows-x64" ]; then
             curl -fL -o pdfium.zip "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-win-x64.zip"
-            unzip -o pdfium.zip -d pdfium
+            mkdir -p pdfium
+            tar -xf pdfium.zip -C pdfium
           else
             curl -fL -o pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-linux-x64.tgz"
             tar xzf pdfium.tgz
@@ -114,7 +119,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install innosetup --no-progress -y
+          choco upgrade innosetup --no-progress -y
           iscc /DMyAppVersion=${{ needs.version.outputs.version }} packaging\windows\apv.iss
           Get-ChildItem dist
 
