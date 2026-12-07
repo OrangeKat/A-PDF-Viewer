@@ -56,6 +56,19 @@ echo "==> zipping"
 rm -f "$STAGE.zip"
 (cd "$(dirname "$STAGE")" && zip -r "$(basename "$STAGE").zip" "$(basename "$STAGE")" >/dev/null)
 
+# On Windows with Inno Setup installed, also build the installer
+# (requires the staged folder above at stage/windows-x64, which matches
+# the .iss file's expectations).
+if [ "$PLATFORM" = "windows-x64" ]; then
+    if command -v iscc >/dev/null 2>&1; then
+        echo "==> building the Windows installer"
+        mkdir -p stage && rm -rf stage/windows-x64 && cp -r "$STAGE" stage/windows-x64
+        iscc /DMyAppVersion="$VERSION" packaging/windows/apv.iss
+    else
+        echo "==> iscc not found (Inno Setup); skipping the installer"
+    fi
+fi
+
 echo
 echo "Done: $STAGE (and $STAGE.zip)"
 echo "Unzip anywhere and run: ./$BINARY document.pdf"

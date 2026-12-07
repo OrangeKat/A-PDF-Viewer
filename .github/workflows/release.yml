@@ -1,11 +1,16 @@
-# Builds release artifacts for Windows (MSVC) and Linux, packages them as
-# portable archives, and — on a version tag (v*) — publishes a GitHub
-# Release along with `update-manifest.json` for the in-app self-updater.
+# Builds release artifacts and — on a tag (v1, v2, ...) — publishes a
+# GitHub Release with:
 #
-# Users then point the app at the stable latest-manifest URL:
+#   apv-setup-<version>-windows-x64.exe   Windows installer (Inno Setup)
+#   apv-windows-x64.zip                   portable Windows build
+#   apv-linux-x64.zip                     portable Linux build
+#   apv.exe, apv                          bare binaries (self-updater)
+#   update-manifest.json                  update channel
+#
+# Version scheme: [latest major tag].[merges since it].[commits since it].
+# Users point the app at the stable latest-manifest URL:
 #   export PDF_VIEWER_UPDATE_URL=https://github.com/<owner>/<repo>/releases/latest/download/update-manifest.json
-# and Ctrl+Shift+U (or a future auto-check) keeps them current without a
-# reinstall. See README "Self-updates".
+# and Ctrl+Shift+U keeps every install current without a reinstall.
 
 name: Release
 
@@ -22,8 +27,37 @@ env:
   PDFIUM_BUILD: "8179"
 
 jobs:
+  version:
+    name: version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.compute.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: compute
+        name: Compute the git-derived version
+        run: |
+          # [latest major tag].[merges since it].[commits since it].
+          # Only major releases are tagged: v1, v2, ...
+          MAJOR_TAG="$(git tag --list 'v*' | grep -E '^v[0-9]+$' | sort -V | tail -1 || true)"
+          if [ -z "$MAJOR_TAG" ]; then
+            MAJOR=0
+            RANGE="HEAD"
+          else
+            MAJOR="${MAJOR_TAG#v}"
+            RANGE="${MAJOR_TAG}..HEAD"
+          fi
+          MERGES=$(git rev-list --count --merges "$RANGE")
+          COMMITS=$(git rev-list --count "$RANGE")
+          VERSION="${MAJOR}.${MERGES}.${COMMITS}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Building APV v${VERSION}"
+
   build:
     name: ${{ matrix.platform }}
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -76,6 +110,14 @@ jobs:
           cp pdfium/lib/libpdfium.* "$STAGE/libs/"
           cp README.md "$STAGE/"
 
+      - name: Build the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          iscc /DMyAppVersion=${{ needs.version.outputs.version }} packaging\windows\apv.iss
+          Get-ChildItem dist
+
       - name: Zip the package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -95,6 +137,9 @@ jobs:
             cp "stage/${{ matrix.platform }}/apv" upload/bin/
           fi
           cp ${{ matrix.platform }}.zip upload/pkg/apv-${{ matrix.platform }}.zip
+          if ls dist/apv-setup-*.exe >/dev/null 2>&1; then
+            cp dist/apv-setup-*.exe upload/pkg/
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -103,37 +148,16 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # The version is computed from tag/commit counts — needs the full
-          # history, same formula as build.rs.
-          fetch-depth: 0
-
       - uses: actions/download-artifact@v4
         with:
           path: dist
 
       - name: Compute update-manifest.json
         run: |
-          # [latest major tag].[merges since it].[commits since it].
-          # Only major releases are tagged: v1, v2, ...
-          MAJOR_TAG="$(git tag --list 'v*' | grep -E '^v[0-9]+$' | sort -V | tail -1 || true)"
-          if [ -z "$MAJOR_TAG" ]; then
-            MAJOR=0
-            RANGE="HEAD"
-          else
-            MAJOR="${MAJOR_TAG#v}"
-            RANGE="${MAJOR_TAG}..HEAD"
-          fi
-          MERGES=$(git rev-list --count --merges "$RANGE")
-          COMMITS=$(git rev-list --count "$RANGE")
-          VERSION="${MAJOR}.${MERGES}.${COMMITS}"
-          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
-          echo "Releasing v${VERSION}"
-
+          VERSION="${{ needs.version.outputs.version }}"
           ASSET_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
           WIN_SHA=$(sha256sum dist/dist-windows-x64/bin/apv.exe | cut -d' ' -f1)
           LINUX_SHA=$(sha256sum dist/dist-linux-x64/bin/apv | cut -d' ' -f1)
@@ -156,13 +180,15 @@ jobs:
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           cp dist/dist-windows-x64/bin/apv.exe .
           cp dist/dist-linux-x64/bin/apv .
           cp dist/dist-windows-x64/pkg/*.zip .
           cp dist/dist-linux-x64/pkg/*.zip .
+          cp dist/dist-windows-x64/pkg/apv-setup-*.exe .
           gh release create "$GITHUB_REF_NAME" \
             --title "APV v${VERSION}" \
             --generate-notes \
             apv.exe apv update-manifest.json \
-            apv-windows-x64.zip apv-linux-x64.zip
+            apv-windows-x64.zip apv-linux-x64.zip apv-setup-*.exe

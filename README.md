@@ -21,6 +21,26 @@
 with a color picker, a markdown notes pane beside the document, and a
 presentation window for screen sharing. See the keybinding table below.
 
+## Install on Windows
+
+Download the latest `apv-setup-<version>-windows-x64.exe` from
+[Releases](https://github.com/OrangeKat/A-PDF-Viewer/releases) and run it.
+The installer:
+
+- installs **per-user** — `%LOCALAPPDATA%\Programs\APV`, no admin prompt;
+- adds a Start-menu shortcut (optional desktop icon, optional `.pdf`
+  association);
+- registers a normal uninstaller (Settings → Apps).
+
+Because the install folder is user-writable, `Ctrl+Shift+U` in the app
+swaps in new versions **in place** — you never re-run the installer to
+update (running a newer setup later also upgrades cleanly). Nothing is
+written to the registry outside the standard uninstall/association keys.
+
+Prefer no installer? Grab `apv-windows-x64.zip` instead, extract it
+anywhere, and run `apv.exe` (keep the app started from its folder so the
+bundled `libs\pdfium.dll` is found).
+
 ## Features
 
 - **Highlighter** — press `h` (or click the toolbar), drag over a page to lay
@@ -61,8 +81,9 @@ src/
 
 scripts/dist.sh                  Portable local packaging (binary + pdfium)
 scripts/make_icon.py             Rasterizes assets/icon.svg -> PNG + Windows .ico
+packaging/windows/apv.iss        Inno Setup script for the Windows installer
 .github/workflows/release.yml    CI: Windows/Linux artifacts + update manifest
-build.rs                         Embeds assets/apv.ico into Windows binaries
+build.rs                         Version from git + embeds the Windows icon
 ```
 
 The UI layer never touches pdfium directly; it only talks to `pdf::Document`.
@@ -80,9 +101,11 @@ pdfium-render loads the native library at **runtime**; you provide the binary:
    current build number) for guaranteed compatibility.
 2. Put it in one of these places (checked in this order):
    - anywhere, via `export PDFIUM_LIBRARY_PATH=/path/to/libpdfium.so`
-   - `./libs/libpdfium.so` (Linux) / `./libs/pdfium.dll` (Windows) /
-     `./libs/libpdfium.dylib` (macOS) — the `libs/` folder is gitignored for
-     exactly this
+   - `libs/libpdfium.so` (Linux) / `libs\pdfium.dll` (Windows) /
+     `libs/libpdfium.dylib` (macOS) **next to the executable** — the layout
+     the installer and portable packages ship, independent of the working
+     directory
+   - `./libs/` in the working directory (the developer layout)
    - a system library path
 
 Without the library, the app still runs — you'll get a clear error instead

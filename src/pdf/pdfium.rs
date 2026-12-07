@@ -9,8 +9,13 @@
 //!
 //! 1. `$PDFIUM_LIBRARY_PATH` — explicit path to `libpdfium.so` / `pdfium.dll`
 //!    / `libpdfium.dylib`,
-//! 2. `./libs/<platform library name>` — vendored next to the app,
-//! 3. the system library path.
+//! 2. `libs/<platform library name>` **next to the executable** (the layout
+//!    the installer and portable packages ship — independent of the working
+//!    directory, so shortcuts and file associations work),
+//! 3. `<platform library name>` next to the executable,
+//! 4. `./libs/<platform library name>` — the developer layout (`cargo run`
+//!    from the repo root),
+//! 5. the system library path.
 //!
 //! Binaries are published at <https://github.com/bblanchon/pdfium-binaries>;
 //! use the build matching pdfium-render's `pdfium_latest` feature (see its
@@ -61,20 +66,39 @@ fn try_bind() -> std::result::Result<Pdfium, String> {
         });
     }
 
-    // 2. Vendored alongside the app: ./libs/libpdfium.so (or platform equivalent).
-    let local = PathBuf::from(PDFIUM_LOCAL_DIR).join(Pdfium::pdfium_platform_library_name());
-    if local.is_file() {
-        if let Ok(bindings) = Pdfium::bind_to_library(&local) {
-            return Ok(Pdfium::new(bindings));
+    // 2-4. Vendored copies: next to the executable first (installed apps),
+    // then the working directory (developer layout). The executable-relative
+    // lookup matters: shortcuts and file associations don't control the
+    // working directory.
+    for candidate in local_candidates() {
+        if candidate.is_file() {
+            if let Ok(bindings) = Pdfium::bind_to_library(&candidate) {
+                return Ok(Pdfium::new(bindings));
+            }
+            // Fall through to the next candidate if this one failed to load.
         }
-        // Fall through to the system library if the vendored file failed to load.
     }
 
-    // 3. Whatever the OS can find.
+    // 5. Whatever the OS can find.
     Pdfium::bind_to_system_library().map(Pdfium::new).map_err(|error| {
         format!(
             "could not load the pdfium library; set ${PDFIUM_LIBRARY_PATH_ENV}, drop one into \
              ./{PDFIUM_LOCAL_DIR}/, or install it system-wide: {error}"
         )
     })
+}
+
+/// Candidate vendored library paths, in lookup order.
+fn local_candidates() -> Vec<PathBuf> {
+    let library = Pdfium::pdfium_platform_library_name();
+    let mut candidates = Vec::new();
+
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(PDFIUM_LOCAL_DIR).join(&library));
+            candidates.push(dir.join(&library));
+        }
+    }
+    candidates.push(PathBuf::from(PDFIUM_LOCAL_DIR).join(library));
+    candidates
 }
