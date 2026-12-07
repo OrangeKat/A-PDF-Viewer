@@ -104,7 +104,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           curl -fL -o pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-linux-x64.tgz"
-          tar xzf pdfium.tgz
+          mkdir -p pdfium
+          tar xzf pdfium.tgz -C pdfium
 
       - name: Stage the portable package
         shell: bash
