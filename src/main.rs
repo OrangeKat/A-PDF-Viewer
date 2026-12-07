@@ -15,8 +15,9 @@
 //! | [`presentation`] | The audience-facing presentation window                   |
 //! | [`highlight`]    | Highlight annotation model                                |
 //! | [`markdown`]     | Tiny markdown model used to style notes live              |
+//! | [`update`]       | Self-updates: manifest, download, swap, restart            |
 //! | [`toolbar`]      | The top bar (tools, swatches, position, zoom)             |
-//! | [`page`]         | A single page: image + highlight overlay + mouse wiring  |
+//! | [`page`]         | A single page: image + highlight overlay + mouse wiring   |
 //! | [`theme`]        | Colors and shared styling knobs                            |
 //!
 //! Entry point: see [`main`].
@@ -29,6 +30,7 @@ mod pdf;
 mod presentation;
 mod theme;
 mod toolbar;
+mod update;
 mod viewer;
 
 use std::path::PathBuf;
@@ -51,6 +53,10 @@ fn main() {
         .map(PathBuf::from)
         .next();
 
+    // Remove any leftovers from a previous self-update (the parked `.old`
+    // binary, a partial `.download`), then start the app.
+    update::clean_up_leftovers();
+
     Application::new().run(move |cx: &mut App| {
         // Keybindings are scoped per key context; see each view's `init`.
         PdfViewer::init(cx);
@@ -61,7 +67,7 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("PDF Viewer".into()),
+                title: Some(format!("PDF Viewer v{}", update::current_version()).into()),
                 ..Default::default()
             }),
             window_min_size: Some(size(px(700.), px(420.))),

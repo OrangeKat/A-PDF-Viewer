@@ -1,0 +1,144 @@
+# Builds release artifacts for Windows (MSVC) and Linux, packages them as
+# portable archives, and — on a version tag (v*) — publishes a GitHub
+# Release along with `update-manifest.json` for the in-app self-updater.
+#
+# Users then point the app at the stable latest-manifest URL:
+#   export PDF_VIEWER_UPDATE_URL=https://github.com/<owner>/<repo>/releases/latest/download/update-manifest.json
+# and Ctrl+Shift+U (or a future auto-check) keeps them current without a
+# reinstall. See README "Self-updates".
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # Must match pdfium-render's `pdfium_latest` feature (see README).
+  PDFIUM_BUILD: "8179"
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x64
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux graphics deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev zip
+
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Fetch the matching pdfium binary
+        shell: bash
+        run: |
+          if [ "${{ matrix.platform }}" = "windows-x64" ]; then
+            curl -fL -o pdfium.zip "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-win-x64.zip"
+            unzip -o pdfium.zip -d pdfium
+          else
+            curl -fL -o pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-linux-x64.tgz"
+            tar xzf pdfium.tgz
+          fi
+
+      - name: Stage the portable package
+        shell: bash
+        run: |
+          BINARY=pdf-viewer
+          [ "${{ matrix.platform }}" = "windows-x64" ] && BINARY=pdf-viewer.exe
+          STAGE="stage/${{ matrix.platform }}"
+          mkdir -p "$STAGE/libs"
+          cp "target/${{ matrix.target }}/release/$BINARY" "$STAGE/$BINARY"
+          cp pdfium/lib/libpdfium.* "$STAGE/libs/"
+          cp README.md "$STAGE/"
+
+      - name: Zip the package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path stage/${{ matrix.platform }}/* -DestinationPath ${{ matrix.platform }}.zip
+
+      - name: Zip the package (Linux)
+        if: runner.os == 'Linux'
+        run: zip -r ${{ matrix.platform }}.zip stage/${{ matrix.platform }}
+
+      - name: Assemble the upload folder
+        shell: bash
+        run: |
+          mkdir -p upload/bin upload/pkg
+          if [ "${{ matrix.platform }}" = "windows-x64" ]; then
+            cp "stage/${{ matrix.platform }}/pdf-viewer.exe" upload/bin/
+          else
+            cp "stage/${{ matrix.platform }}/pdf-viewer" upload/bin/
+          fi
+          cp ${{ matrix.platform }}.zip upload/pkg/pdf-viewer-${{ matrix.platform }}.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.platform }}
+          path: upload
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Compute update-manifest.json
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          ASSET_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          WIN_SHA=$(sha256sum dist/dist-windows-x64/bin/pdf-viewer.exe | cut -d' ' -f1)
+          LINUX_SHA=$(sha256sum dist/dist-linux-x64/bin/pdf-viewer | cut -d' ' -f1)
+          cat > update-manifest.json <<EOF
+          {
+            "version": "$VERSION",
+            "notes": "Release ${GITHUB_REF_NAME}",
+            "downloads": {
+              "windows-x64": "$ASSET_URL/pdf-viewer.exe",
+              "linux-x64": "$ASSET_URL/pdf-viewer"
+            },
+            "sha256": {
+              "windows-x64": "$WIN_SHA",
+              "linux-x64": "$LINUX_SHA"
+            }
+          }
+          EOF
+          cat update-manifest.json
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp dist/dist-windows-x64/bin/pdf-viewer.exe .
+          cp dist/dist-linux-x64/bin/pdf-viewer .
+          cp dist/dist-windows-x64/pkg/*.zip .
+          cp dist/dist-linux-x64/pkg/*.zip .
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            pdf-viewer.exe pdf-viewer update-manifest.json \
+            pdf-viewer-windows-x64.zip pdf-viewer-linux-x64.zip

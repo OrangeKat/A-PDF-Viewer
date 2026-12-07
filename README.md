@@ -37,6 +37,7 @@ src/
 ├── markdown.rs       Tiny markdown model used to style notes live
 ├── presentation.rs   The audience-facing presentation window
 ├── highlight.rs      Highlight annotation model (page-fraction rects)
+├── update.rs         Self-updates: manifest, download, swap, restart
 ├── toolbar.rs        Top bar: tools, swatches, page/zoom, pane controls
 ├── page.rs           One page: image + highlight overlay + mouse wiring
 ├── theme.rs          Colors and shared styling knobs
@@ -45,6 +46,9 @@ src/
     ├── pdfium.rs     Native library discovery + process-wide init
     ├── document.rs   Document: page geometry, cache, render entry point
     └── render.rs     Pdfium bitmap → gpui image, page cache
+
+scripts/dist.sh                  Portable local packaging (binary + pdfium)
+.github/workflows/release.yml    CI: Windows/Linux artifacts + update manifest
 ```
 
 The UI layer never touches pdfium directly; it only talks to `pdf::Document`.
@@ -79,6 +83,18 @@ cargo run -- path/to/document.pdf
 
 Release builds are where "fast" starts: `cargo run --release -- file.pdf`.
 
+**Windows:** install [Rust](https://rustup.rs) plus the Visual Studio
+Build Tools (the "Desktop development with C++" workload), then `cargo run
+--release -- file.pdf`. That's it — unlike Linux there are no extra system
+libraries to install; gpui renders through Direct3D 12 and the pdfium
+binary goes in `libs\pdfium.dll` (or anywhere on `PATH`) exactly as
+documented above. `fxc.exe`, needed only to precompile gpui's shaders for
+release builds, ships with the Windows SDK that comes with the Build
+Tools. (Verified cross-compiling from Linux too: `cargo check
+--target x86_64-pc-windows-gnu` passes for the whole tree, and debug
+builds even link a runnable `.exe` — release builds from Linux still need
+Windows' `fxc`, so use the CI workflow below for off-Windows releases.)
+
 Linux system requirements: gpui links against XCB and xkbcommon. On
 Debian/Ubuntu:
 
@@ -91,6 +107,55 @@ driver; everything else — X11 client, text stack, font discovery — is pure
 Rust. On Wayland, gpui runs natively; if your compositor speaks a protocol
 version its client rejects (`UnsupportedVersion` panic), unset
 `WAYLAND_DISPLAY` to fall back to X11/XWayland.
+
+## Self-updates (no reinstall)
+
+The app updates itself in place: check the channel, download, verify,
+swap, restart. Point it at an update channel with:
+
+```sh
+export PDF_VIEWER_UPDATE_URL=https://example.com/updates/manifest.json
+# or file:///path/to/manifest.json for local channels
+```
+
+and press `Ctrl+Shift+U`. If a newer version is published there, the app
+downloads it, checks its sha256 (if the manifest lists one), moves it over
+the running executable — a running binary can always be renamed, so this
+needs no install step — and relaunches into the new version, which cleans
+up its own `.old` leftover on startup. The toolbar shows what's happening.
+
+The manifest format (all fields of `downloads`/`sha256` are keyed by
+platform):
+
+```json
+{
+  "version": "0.3.0",
+  "notes": "highlights now persist",
+  "downloads": {
+    "windows-x64": "https://…/pdf-viewer.exe",
+    "linux-x64": "https://…/pdf-viewer"
+  },
+  "sha256": { "windows-x64": "…", "linux-x64": "…" }
+}
+```
+
+The intended channel is a GitHub release: push a tag (`v0.3.0`) and the
+[release workflow](.github/workflows/release.yml) builds Windows and
+Linux artifacts, computes the hashes, and publishes `update-manifest.json`
+alongside them. Users then point at the stable URL:
+
+```sh
+export PDF_VIEWER_UPDATE_URL=https://github.com/<you>/pdf-viewer/releases/latest/download/update-manifest.json
+```
+
+Downloads go through the system `curl` (HTTP/HTTPS without new native
+dependencies; Windows 10 1803+ ships it in `System32`). Current integrity
+story: HTTPS + optional sha256 — only use channels you control; signed
+manifests are on the roadmap.
+
+For a one-off portable install without any update channel,
+`scripts/dist.sh` assembles a binary + pdfium + README archive on the
+current platform.
 
 ### Dependency note (December 2026)
 
@@ -125,6 +190,11 @@ A few decisions worth knowing before you dig in:
 - **Mouse coordinates land in page fractions.** Each page's on-screen bounds
   are recorded by its overlay canvas every frame; clicks are localized
   against those bounds, so highlights survive zoom and resize.
+- **Self-updates relaunch the staged path, not `current_exe()`.** On Linux
+  `/proc/self/exe` follows the renamed inode and would relaunch the parked
+  `.old` binary (Windows' `GetModuleFileName` snapshots the path at load,
+  so it only works there by accident); the staged download also gets an
+  explicit exec bit, which `fs::write` doesn't give it.
 
 
 ## Keybindings
@@ -148,6 +218,7 @@ notes editor; modifier keys work everywhere.
 | `Ctrl+N`                       | Toggle the notes pane           |
 | `Ctrl+S`                       | Save notes now                  |
 | `F5`                           | Open presentation window        |
+| `Ctrl+Shift+U`                 | Check for updates               |
 | `Ctrl+Q`                       | Quit                            |
 
 Mouse wheel scrolling works out of the box (gpui's scroll container), and the
@@ -170,6 +241,8 @@ Roughly in the order they'd pay off:
   presentation window already does this).
 - **Highlight persistence** — highlights live in memory; store them in the
   sidecar next to the notes (or export annotated PDFs via pdfium).
+- **Signed updates** — the manifest is HTTPS + sha256 today; add a signature
+  (e.g. minisign) so hostile channels can't ship binaries.
 - **Ctrl+wheel zoom**, **file drops**, **password-protected files**,
   **document outline/bookmarks**, **text search** (pdfium-render exposes
   page text), **recent files / tabs**, and an **undo stack** for highlights.

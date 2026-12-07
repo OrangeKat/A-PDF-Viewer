@@ -21,7 +21,7 @@ use crate::{
     pdf::Document,
     presentation::{self, PresentationView},
     theme::{self, Theme},
-    toolbar,
+    toolbar, update,
 };
 
 actions!(
@@ -42,6 +42,7 @@ actions!(
         ToggleNotes,
         Present,
         SaveNotes,
+        CheckForUpdates,
         Quit,
     ]
 );
@@ -113,6 +114,8 @@ pub struct PdfViewer {
     presentation: Option<WindowHandle<PresentationView>>,
     /// Set by the `--demo` flag: seeds sample content for screenshots.
     demo: bool,
+    /// Status line for the self-updater (shown in the toolbar).
+    update_status: Option<String>,
 }
 
 impl PdfViewer {
@@ -136,6 +139,7 @@ impl PdfViewer {
             notes_open: false,
             presentation: None,
             demo: false,
+            update_status: None,
         }
     }
 
@@ -166,6 +170,7 @@ impl PdfViewer {
             KeyBinding::new("ctrl-n", ToggleNotes, Some(KEY_CONTEXT)),
             KeyBinding::new("f5", Present, Some(KEY_CONTEXT)),
             KeyBinding::new("ctrl-s", SaveNotes, Some(KEY_CONTEXT)),
+            KeyBinding::new("ctrl-shift-u", CheckForUpdates, Some(KEY_CONTEXT)),
             // Page column only.
             KeyBinding::new("down", ScrollDown, Some(P)),
             KeyBinding::new("up", ScrollUp, Some(P)),
@@ -577,6 +582,63 @@ impl PdfViewer {
         self.open_presentation(cx);
     }
 
+    /// Checks the update channel; if a newer build is published, downloads
+    /// it, swaps it in, and restarts into it. `Ctrl+Shift+U`.
+    fn check_for_updates(&mut self, _: &CheckForUpdates, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(url) = update::manifest_url() else {
+            self.update_status = Some(format!(
+                "no update channel: set ${}",
+                update::UPDATE_URL_ENV
+            ));
+            cx.notify();
+            return;
+        };
+
+        self.update_status = Some("checking for updates…".into());
+        cx.notify();
+
+        cx.spawn(async move |viewer: WeakEntity<Self>, cx: &mut AsyncApp| {
+            // All of it is blocking (curl, hashing, file renames) — keep it
+            // off the UI thread.
+            let result = cx
+                .background_executor()
+                .spawn(async move { update::check_and_stage(&url) })
+                .await;
+
+            viewer
+                .update(cx, |viewer, cx| {
+                    match result {
+                        Ok(Some(staged)) => {
+                            let exe_path = staged.exe_path.clone();
+                            let version = staged.version.clone();
+                            viewer.update_status =
+                                Some(format!("updated to {version} — restarting…"));
+                            cx.notify();
+                            // Give the frame a moment to paint the status,
+                            // then relaunch into the new binary.
+                            cx.spawn(async move |viewer: WeakEntity<Self>, cx: &mut AsyncApp| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_millis(1200))
+                                    .await;
+                                viewer
+                                    .update(cx, |_, cx| update::restart(cx, &exe_path))
+                                    .ok();
+                            })
+                            .detach();
+                        }
+                        Ok(None) => {
+                            viewer.update_status = Some("up to date".into());
+                        }
+                        Err(error) => {
+                            viewer.update_status = Some(format!("{error:#}"));
+                        }
+                    }
+                })
+                .ok();
+        })
+        .detach();
+    }
+
     /// Opens (or focuses) the presentation window.
     pub fn open_presentation(&mut self, cx: &mut Context<Self>) {
         // If a presentation window is already open, bring it to the front.
@@ -741,6 +803,7 @@ impl Render for PdfViewer {
             .on_action(cx.listener(Self::toggle_notes))
             .on_action(cx.listener(Self::save_notes))
             .on_action(cx.listener(Self::present))
+            .on_action(cx.listener(Self::check_for_updates))
             .child(toolbar::render(
                 &theme,
                 &toolbar::ToolbarState {
@@ -751,6 +814,8 @@ impl Render for PdfViewer {
                     tool: self.tool,
                     highlight_color: self.highlight_color,
                     notes_open: self.notes_open,
+                    version: update::current_version(),
+                    update_status: self.update_status.as_deref(),
                 },
                 cx,
             ))

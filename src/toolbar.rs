@@ -18,6 +18,10 @@ pub struct ToolbarState<'a> {
     pub tool: Tool,
     pub highlight_color: Rgba,
     pub notes_open: bool,
+    /// Running version, from Cargo.
+    pub version: &'a str,
+    /// Self-updater status line, if any.
+    pub update_status: Option<&'a str>,
 }
 
 /// Renders the toolbar. `cx` is the viewer's context, used to wire button
@@ -94,6 +98,11 @@ pub fn render(theme: &Theme, state: &ToolbarState<'_>, cx: &mut Context<PdfViewe
             },
         ))
         .child(badge(theme, format!("{:.0}%", state.zoom * 100.0)))
+        // Version + update status.
+        .child(hint(theme, format!("v{}", state.version)))
+        .when_some(state.update_status, |this, status| {
+            this.child(hint(theme, status.to_string()))
+        })
         // Pane and window controls.
         .child(button(
             theme,

@@ -22,3 +22,9 @@ image = "0.25"
 # Grapheme-boundary-aware cursor movement in the notes editor.
 unicode-segmentation = "1"
 
+# Self-updater: manifest parsing and download verification. All three are
+# already in the dependency tree via gpui, so this adds no new crates.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
