@@ -194,7 +194,11 @@ jobs:
           cp dist/dist-windows-x64/pkg/*.zip .
           cp dist/dist-linux-x64/pkg/*.zip .
           cp dist/dist-windows-x64/pkg/apv-setup-*.exe .
+          ls -la
+          # Idempotent: replace a release left over from an earlier run.
+          gh release delete "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --yes || true
           gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
             --title "APV v${VERSION}" \
             --generate-notes \
             apv.exe apv update-manifest.json \
