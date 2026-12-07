@@ -37,6 +37,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # build.rs derives the version from tag/commit counts.
+          fetch-depth: 0
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -103,20 +106,41 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          # The version is computed from tag/commit counts — needs the full
+          # history, same formula as build.rs.
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
 
       - name: Compute update-manifest.json
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          # [latest major tag].[merges since it].[commits since it].
+          # Only major releases are tagged: v1, v2, ...
+          MAJOR_TAG="$(git tag --list 'v*' | grep -E '^v[0-9]+$' | sort -V | tail -1 || true)"
+          if [ -z "$MAJOR_TAG" ]; then
+            MAJOR=0
+            RANGE="HEAD"
+          else
+            MAJOR="${MAJOR_TAG#v}"
+            RANGE="${MAJOR_TAG}..HEAD"
+          fi
+          MERGES=$(git rev-list --count --merges "$RANGE")
+          COMMITS=$(git rev-list --count "$RANGE")
+          VERSION="${MAJOR}.${MERGES}.${COMMITS}"
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "Releasing v${VERSION}"
+
           ASSET_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
           WIN_SHA=$(sha256sum dist/dist-windows-x64/bin/apv.exe | cut -d' ' -f1)
           LINUX_SHA=$(sha256sum dist/dist-linux-x64/bin/apv | cut -d' ' -f1)
           cat > update-manifest.json <<EOF
           {
             "version": "$VERSION",
-            "notes": "Release ${GITHUB_REF_NAME}",
+            "notes": "Release v${VERSION}",
             "downloads": {
               "windows-x64": "$ASSET_URL/apv.exe",
               "linux-x64": "$ASSET_URL/apv"
@@ -138,7 +162,7 @@ jobs:
           cp dist/dist-windows-x64/pkg/*.zip .
           cp dist/dist-linux-x64/pkg/*.zip .
           gh release create "$GITHUB_REF_NAME" \
-            --title "$GITHUB_REF_NAME" \
+            --title "APV v${VERSION}" \
             --generate-notes \
             apv.exe apv update-manifest.json \
             apv-windows-x64.zip apv-linux-x64.zip

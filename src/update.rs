@@ -30,9 +30,10 @@ use sha2::{Digest, Sha256};
 /// Environment variable holding the update manifest URL.
 pub const UPDATE_URL_ENV: &str = "PDF_VIEWER_UPDATE_URL";
 
-/// Our version, from Cargo.
+/// Our version, computed at build time from git (see `build.rs`):
+/// `[latest major tag].[merges since it].[commits since it]`.
 pub fn current_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    env!("APV_VERSION")
 }
 
 /// Manifest key for the platform we're running on (x64 builds only for now).

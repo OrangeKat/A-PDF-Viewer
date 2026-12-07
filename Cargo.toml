@@ -1,5 +1,7 @@
 [package]
 name = "apv"
+# Informational only: the app's real version is git-derived at build time
+# ([major tag].[merges].[commits] — see build.rs and README "Versioning").
 version = "0.1.0"
 edition = "2024"
 description = "APV — a pdf viewer. Minimal, fast, keyboard-first; GPUI + Pdfium."

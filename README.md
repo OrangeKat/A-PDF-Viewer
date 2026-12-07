@@ -143,7 +143,7 @@ platform):
 
 ```json
 {
-  "version": "0.3.0",
+  "version": "1.2.17",
   "notes": "highlights now persist",
   "downloads": {
     "windows-x64": "https://…/apv.exe",
@@ -153,7 +153,8 @@ platform):
 }
 ```
 
-The intended channel is a GitHub release: push a tag (`v0.3.0`) and the
+The intended channel is a GitHub release: tag a major release
+(`v1`, `v2`, … — see Versioning below) and the
 [release workflow](.github/workflows/release.yml) builds Windows and
 Linux artifacts, computes the hashes, and publishes `update-manifest.json`
 alongside them. Users then point at the stable URL:
@@ -170,6 +171,28 @@ manifests are on the roadmap.
 For a one-off portable install without any update channel,
 `scripts/dist.sh` assembles a binary + pdfium + README archive on the
 current platform.
+
+## Versioning
+
+Versions are derived from git, never hand-edited:
+
+```
+[latest major tag].[merge commits since that tag].[commits since that tag]
+```
+
+Only **major releases are tagged** — `v1`, `v2`, … — so tagging is the
+entire manual step:
+
+```sh
+git tag v1 && git push origin v1    # releases v1.0.0
+```
+
+Everything after a tag is numbered automatically (`v1` + 2 merges + 17
+commits → `1.2.17`), with no tag meaning major 0 counted from the first
+commit. `build.rs` bakes the computed version into the binary (shown in
+the title bar and toolbar, and reported to the update channel), and the
+release workflow applies the same formula to the manifest. Note: builds
+without git metadata (e.g. from a source tarball) fall back to `0.0.0`.
 
 ### Dependency note (December 2026)
 
