@@ -25,7 +25,7 @@ use crate::{
 };
 
 actions!(
-    pdf_viewer,
+    apv,
     [
         OpenFile,
         ZoomIn,
@@ -611,6 +611,9 @@ impl PdfViewer {
                         Ok(Some(staged)) => {
                             let exe_path = staged.exe_path.clone();
                             let version = staged.version.clone();
+                            if !staged.notes.is_empty() {
+                                eprintln!("[update] {}: {}", version, staged.notes);
+                            }
                             viewer.update_status =
                                 Some(format!("updated to {version} — restarting…"));
                             cx.notify();
@@ -779,7 +782,7 @@ impl Render for PdfViewer {
         }
 
         div()
-            .id("pdf-viewer")
+            .id("apv")
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .size_full()

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="APV — a pdf viewer">
+  <title>APV — a pdf viewer</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8453c"/>
+      <stop offset="1" stop-color="#a8231c"/>
+    </linearGradient>
+    <linearGradient id="sheet" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f6f5f4"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Red app tile. -->
+  <rect width="256" height="256" rx="56" fill="url(#tile)"/>
+
+  <!-- A4-proportioned document sheet (116 × 164 ≈ 1 : √2) with a folded corner. -->
+  <path d="M80 44 H156 L186 74 V198 A10 10 0 0 1 176 208 H80 A10 10 0 0 1 70 198 V54 A10 10 0 0 1 80 44 Z"
+        fill="url(#sheet)"/>
+  <path d="M156 44 L186 74 H156 Z" fill="#dcdcd6"/>
+  <path d="M156 44 V74 H186" fill="none" stroke="#bcbcb4" stroke-width="2" stroke-linejoin="round"/>
+
+  <!-- Document text lines. -->
+  <rect x="82" y="96" width="68" height="10" rx="5" fill="#cfcfc9"/>
+  <rect x="82" y="114" width="54" height="10" rx="5" fill="#cfcfc9"/>
+  <rect x="82" y="132" width="62" height="10" rx="5" fill="#cfcfc9"/>
+
+  <!-- The PDF badge. -->
+  <rect x="86" y="154" width="84" height="40" rx="9" fill="#e8453c"/>
+  <text x="128" y="183" text-anchor="middle"
+        font-family="'DejaVu Sans', Arial, Helvetica, sans-serif"
+        font-size="25" font-weight="700" letter-spacing="1" fill="#ffffff">PDF</text>
+</svg>

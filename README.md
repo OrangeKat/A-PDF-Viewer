@@ -1,9 +1,21 @@
-# pdf-viewer
+<p align="center">
+  <img src="assets/icon.svg" width="112" height="112" alt="APV icon"/>
+</p>
 
-A minimal, fast, keyboard-first PDF viewer built with
-[GPUI](https://gpui.rs) (Zed's GPU-accelerated UI framework) and
-[Pdfium](https://github.com/google/pdfium) (Chrome's PDF engine) via
-[pdfium-render](https://github.com/ajrcarey/pdfium-render).
+<h1 align="center">APV — a pdf viewer</h1>
+
+<p align="center">
+  Minimal, fast, keyboard-first. Built with
+  <a href="https://gpui.rs">GPUI</a> (Zed's GPU-accelerated UI framework) and
+  <a href="https://github.com/google/pdfium">Pdfium</a> (Chrome's PDF engine)
+  via <a href="https://github.com/ajrcarey/pdfium-render">pdfium-render</a>.
+</p>
+
+<p align="center">
+  <a href="https://github.com/OrangeKat/A-PDF-Viewer/actions/workflows/release.yml">
+    <img src="https://github.com/OrangeKat/A-PDF-Viewer/actions/workflows/release.yml/badge.svg" alt="Release workflow"/>
+  </a>
+</p>
 
 **What works:** open and render PDFs, smooth scrolling, zoom, a highlighter
 with a color picker, a markdown notes pane beside the document, and a
@@ -24,7 +36,7 @@ presentation window for screen sharing. See the keybinding table below.
   *that window* in your meeting app while you keep the main window — notes
   included — for yourself. Page keys work in either window; `Esc` closes it.
 
-Tip: `pdf-viewer --demo file.pdf` seeds sample highlights, notes, the split
+Tip: `apv --demo file.pdf` seeds sample highlights, notes, the split
 pane and the presentation window so you can see everything at once.
 
 ## Project layout
@@ -48,7 +60,9 @@ src/
     └── render.rs     Pdfium bitmap → gpui image, page cache
 
 scripts/dist.sh                  Portable local packaging (binary + pdfium)
+scripts/make_icon.py             Rasterizes assets/icon.svg -> PNG + Windows .ico
 .github/workflows/release.yml    CI: Windows/Linux artifacts + update manifest
+build.rs                         Embeds assets/apv.ico into Windows binaries
 ```
 
 The UI layer never touches pdfium directly; it only talks to `pdf::Document`.
@@ -132,8 +146,8 @@ platform):
   "version": "0.3.0",
   "notes": "highlights now persist",
   "downloads": {
-    "windows-x64": "https://…/pdf-viewer.exe",
-    "linux-x64": "https://…/pdf-viewer"
+    "windows-x64": "https://…/apv.exe",
+    "linux-x64": "https://…/apv"
   },
   "sha256": { "windows-x64": "…", "linux-x64": "…" }
 }
@@ -145,7 +159,7 @@ Linux artifacts, computes the hashes, and publishes `update-manifest.json`
 alongside them. Users then point at the stable URL:
 
 ```sh
-export PDF_VIEWER_UPDATE_URL=https://github.com/<you>/pdf-viewer/releases/latest/download/update-manifest.json
+export PDF_VIEWER_UPDATE_URL=https://github.com/OrangeKat/A-PDF-Viewer/releases/latest/download/update-manifest.json
 ```
 
 Downloads go through the system `curl` (HTTP/HTTPS without new native
@@ -247,7 +261,10 @@ Roughly in the order they'd pay off:
   **document outline/bookmarks**, **text search** (pdfium-render exposes
   page text), **recent files / tabs**, and an **undo stack** for highlights.
 
-## License note
+## License
 
-Pdfium is BSD-3-Clause; pdfium-render is MIT OR Apache-2.0. Nothing here
-decides *your* app's license — pick one when this stops being a skeleton.
+APV is dual-licensed under either of [MIT](LICENSE-MIT) or
+[Apache-2.0](LICENSE-APACHE), at your option. The artwork in `assets/`
+is part of the project and carries the same license.
+
+Pdfium is BSD-3-Clause; pdfium-render is MIT OR Apache-2.0.

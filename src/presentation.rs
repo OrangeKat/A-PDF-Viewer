@@ -174,7 +174,7 @@ pub fn window_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(gpui::TitlebarOptions {
-            title: Some("Presentation — PDF Viewer".into()),
+            title: Some("Presentation — APV".into()),
             ..Default::default()
         }),
         window_min_size: Some(size(px(400.), px(500.))),

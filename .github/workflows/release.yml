@@ -65,8 +65,8 @@ jobs:
       - name: Stage the portable package
         shell: bash
         run: |
-          BINARY=pdf-viewer
-          [ "${{ matrix.platform }}" = "windows-x64" ] && BINARY=pdf-viewer.exe
+          BINARY=apv
+          [ "${{ matrix.platform }}" = "windows-x64" ] && BINARY=apv.exe
           STAGE="stage/${{ matrix.platform }}"
           mkdir -p "$STAGE/libs"
           cp "target/${{ matrix.target }}/release/$BINARY" "$STAGE/$BINARY"
@@ -87,11 +87,11 @@ jobs:
         run: |
           mkdir -p upload/bin upload/pkg
           if [ "${{ matrix.platform }}" = "windows-x64" ]; then
-            cp "stage/${{ matrix.platform }}/pdf-viewer.exe" upload/bin/
+            cp "stage/${{ matrix.platform }}/apv.exe" upload/bin/
           else
-            cp "stage/${{ matrix.platform }}/pdf-viewer" upload/bin/
+            cp "stage/${{ matrix.platform }}/apv" upload/bin/
           fi
-          cp ${{ matrix.platform }}.zip upload/pkg/pdf-viewer-${{ matrix.platform }}.zip
+          cp ${{ matrix.platform }}.zip upload/pkg/apv-${{ matrix.platform }}.zip
 
       - uses: actions/upload-artifact@v4
         with:
@@ -111,15 +111,15 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           ASSET_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
-          WIN_SHA=$(sha256sum dist/dist-windows-x64/bin/pdf-viewer.exe | cut -d' ' -f1)
-          LINUX_SHA=$(sha256sum dist/dist-linux-x64/bin/pdf-viewer | cut -d' ' -f1)
+          WIN_SHA=$(sha256sum dist/dist-windows-x64/bin/apv.exe | cut -d' ' -f1)
+          LINUX_SHA=$(sha256sum dist/dist-linux-x64/bin/apv | cut -d' ' -f1)
           cat > update-manifest.json <<EOF
           {
             "version": "$VERSION",
             "notes": "Release ${GITHUB_REF_NAME}",
             "downloads": {
-              "windows-x64": "$ASSET_URL/pdf-viewer.exe",
-              "linux-x64": "$ASSET_URL/pdf-viewer"
+              "windows-x64": "$ASSET_URL/apv.exe",
+              "linux-x64": "$ASSET_URL/apv"
             },
             "sha256": {
               "windows-x64": "$WIN_SHA",
@@ -133,12 +133,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp dist/dist-windows-x64/bin/pdf-viewer.exe .
-          cp dist/dist-linux-x64/bin/pdf-viewer .
+          cp dist/dist-windows-x64/bin/apv.exe .
+          cp dist/dist-linux-x64/bin/apv .
           cp dist/dist-windows-x64/pkg/*.zip .
           cp dist/dist-linux-x64/pkg/*.zip .
           gh release create "$GITHUB_REF_NAME" \
             --title "$GITHUB_REF_NAME" \
             --generate-notes \
-            pdf-viewer.exe pdf-viewer update-manifest.json \
-            pdf-viewer-windows-x64.zip pdf-viewer-linux-x64.zip
+            apv.exe apv update-manifest.json \
+            apv-windows-x64.zip apv-linux-x64.zip

@@ -1,5 +1,8 @@
 /target
+/dist
 
 # Vendored pdfium binaries (see README); the folder itself is tracked.
 /libs/*
 !/libs/.gitkeep
+
+.DS_Store

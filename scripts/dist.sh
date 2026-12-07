@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Assembles a portable distribution of pdf-viewer for the platform you're
-# building on: a folder (and zip) containing the release binary, the
-# matching pdfium library under libs/, and the README.
+# Assembles a portable distribution of APV for the platform you're building
+# on: a folder (and zip) containing the release binary, the matching pdfium
+# library under libs/, and the README.
 #
 # Usage:
 #   scripts/dist.sh [output-dir]     # default: dist/
@@ -23,15 +23,15 @@ PDFIUM_BUILD="${PDFIUM_BUILD:-8179}"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 
 case "$(uname -s)" in
-    Linux) PLATFORM="linux-x64"; PDFIUM_KIND="linux-x64"; BINARY=pdf-viewer ;;
-    MINGW*|MSYS*|CYGWIN*) PLATFORM="windows-x64"; PDFIUM_KIND="win-x64"; BINARY=pdf-viewer.exe ;;
+    Linux) PLATFORM="linux-x64"; PDFIUM_KIND="linux-x64"; BINARY=apv ;;
+    MINGW*|MSYS*|CYGWIN*) PLATFORM="windows-x64"; PDFIUM_KIND="win-x64"; BINARY=apv.exe ;;
     *) echo "unsupported platform: $(uname -s) — build on Linux, Windows, or use CI" >&2; exit 1 ;;
 esac
 
-echo "==> building release binary (pdf-viewer v$VERSION, $PLATFORM)"
+echo "==> building release binary (apv v$VERSION, $PLATFORM)"
 cargo build --release
 
-STAGE="$OUT_DIR/pdf-viewer-v$VERSION-$PLATFORM"
+STAGE="$OUT_DIR/apv-v$VERSION-$PLATFORM"
 mkdir -p "$STAGE/libs"
 
 echo "==> copying binary"

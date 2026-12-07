@@ -1,4 +1,4 @@
-//! pdf-viewer: a minimal, fast, keyboard-first PDF viewer.
+//! APV — a pdf viewer. A minimal, fast, keyboard-first PDF viewer.
 //!
 //! Stack: [GPUI](https://gpui.rs) (Zed's GPU-accelerated UI framework) for the
 //! interface, [Pdfium](https://github.com/google/pdfium) via
@@ -67,7 +67,7 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some(format!("PDF Viewer v{}", update::current_version()).into()),
+                title: Some(format!("APV v{}", update::current_version()).into()),
                 ..Default::default()
             }),
             window_min_size: Some(size(px(700.), px(420.))),
