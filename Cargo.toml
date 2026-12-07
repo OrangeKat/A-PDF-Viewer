@@ -19,3 +19,6 @@ pdfium-render = "0.9"
 # Pinned to match gpui's own `image` dependency so both share one copy.
 image = "0.25"
 
+# Grapheme-boundary-aware cursor movement in the notes editor.
+unicode-segmentation = "1"
+

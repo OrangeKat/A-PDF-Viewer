@@ -7,18 +7,26 @@
 //!
 //! Module map:
 //!
-//! | Module      | Responsibility                                             |
-//! |-------------|------------------------------------------------------------|
-//! | [`pdf`]     | Pdfium lifecycle, document access, page rasterization       |
-//! | [`viewer`]  | Root view: state, layout, key handling, scrolling, zoom     |
-//! | [`toolbar`] | The top bar (file name, page indicator, zoom, errors)       |
-//! | [`page`]    | A single page as an element (rendered image or placeholder) |
-//! | [`theme`]   | Colors and shared styling knobs                             |
+//! | Module           | Responsibility                                            |
+//! |------------------|-----------------------------------------------------------|
+//! | [`pdf`]          | Pdfium lifecycle, document access, page rasterization     |
+//! | [`viewer`]       | Root view: state, layout, tools, scrolling, zoom           |
+//! | [`notes`]        | The markdown notes editor (split pane)                    |
+//! | [`presentation`] | The audience-facing presentation window                   |
+//! | [`highlight`]    | Highlight annotation model                                |
+//! | [`markdown`]     | Tiny markdown model used to style notes live              |
+//! | [`toolbar`]      | The top bar (tools, swatches, position, zoom)             |
+//! | [`page`]         | A single page: image + highlight overlay + mouse wiring  |
+//! | [`theme`]        | Colors and shared styling knobs                            |
 //!
 //! Entry point: see [`main`].
 
+mod highlight;
+mod markdown;
+mod notes;
 mod page;
 mod pdf;
+mod presentation;
 mod theme;
 mod toolbar;
 mod viewer;
@@ -26,33 +34,48 @@ mod viewer;
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext as _, Application, Bounds, Focusable, TitlebarOptions, WindowBounds,
-    WindowOptions, px, size,
+    App, AppContext as _, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px,
+    size,
 };
 
-use crate::viewer::PdfViewer;
+use crate::{notes::NotesEditor, presentation::PresentationView, viewer::PdfViewer};
 
 fn main() {
-    // Optional: open a file passed as the first CLI argument.
-    let initial_path = std::env::args().nth(1).map(PathBuf::from);
+    // Optional arguments: a file to open, and `--demo` to seed sample
+    // content (highlights, notes, split pane) for a quick look.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let demo = args.iter().any(|arg| arg == "--demo");
+    let initial_path = args
+        .iter()
+        .filter(|arg| !arg.starts_with('-'))
+        .map(PathBuf::from)
+        .next();
 
-    Application::new().run(|cx: &mut App| {
-        // Keybindings are scoped to the viewer's key context; see viewer::init.
+    Application::new().run(move |cx: &mut App| {
+        // Keybindings are scoped per key context; see each view's `init`.
         PdfViewer::init(cx);
+        NotesEditor::init(cx);
+        PresentationView::init(cx);
 
-        let bounds = Bounds::centered(None, size(px(1100.), px(800.)), cx);
+        let bounds = Bounds::centered(None, size(px(1280.), px(840.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
                 title: Some("PDF Viewer".into()),
                 ..Default::default()
             }),
-            window_min_size: Some(size(px(480.), px(360.))),
+            window_min_size: Some(size(px(700.), px(420.))),
             ..Default::default()
         };
 
         let window = cx
-            .open_window(options, |_, cx| cx.new(PdfViewer::new))
+            .open_window(options, |_, cx| {
+                let viewer = cx.new(PdfViewer::new);
+                // The notes editor needs a weak handle back to the viewer,
+                // which only exists once the entity above is created.
+                viewer.update(cx, |viewer, cx| viewer.wire_notes(cx));
+                viewer
+            })
             .unwrap();
 
         window
@@ -60,9 +83,13 @@ fn main() {
                 if let Some(path) = initial_path {
                     viewer.load_path(path, cx);
                 }
-                // Keyboard input is dispatched to the focused view, so focus
-                // the viewer as soon as the window opens.
-                window.focus(&viewer.focus_handle(cx));
+                if demo {
+                    viewer.enable_demo(cx);
+                    viewer.open_presentation(cx);
+                }
+                // Keyboard input is dispatched to the focused view. Focus
+                // the page column so the plain-letter bindings are live.
+                window.focus(&viewer.pages_focus_handle(cx));
                 cx.activate(true);
             })
             .unwrap();

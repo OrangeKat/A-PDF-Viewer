@@ -1,46 +1,181 @@
 //! One PDF page as a UI element.
+//!
+//! The page is a relative box: the rendered image underneath, and an
+//! absolutely-positioned canvas on top that paints highlight quads and (in
+//! interactive windows) records the page's on-screen bounds so mouse
+//! coordinates can be mapped into page fractions.
 
-use std::sync::Arc;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use gpui::{AnyElement, RenderImage, div, img, prelude::*, px};
+use gpui::{
+    AnyElement, App, Bounds, Context, CursorStyle, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    MouseButton, Pixels, canvas, div, img, prelude::*, px,
+};
 
-use crate::{pdf::Document, theme::Theme};
+use crate::{highlight::HighlightRect, pdf::Document, theme::Theme, viewer::PdfViewer};
 
-/// An element for page `index` of `doc`, `width_px` pixels wide.
-///
-/// Takes `&mut Document` so the page cache can be filled during layout.
-/// Falls back to a placeholder when rendering fails (missing pdfium, corrupt
-/// page, ...) so one bad page never takes down the whole view.
-// TODO(loading): the first frame of a page renders synchronously on the UI
-// thread; see `pdf::render` for the background/progressive plan.
-pub fn page(doc: &mut Document, index: usize, width_px: f32, theme: &Theme) -> AnyElement {
+/// Bounds of each page as laid out in the *current window*, updated every
+/// paint. Shared between the viewer and its page elements.
+pub type PageBoundsMap = Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>;
+
+/// Everything a page needs to paint besides the document itself.
+pub struct PagePaint {
+    /// Committed highlights for this page.
+    pub highlights: Vec<HighlightRect>,
+    /// The in-progress drag quad, if a highlight is being drawn on this page.
+    pub preview: Option<HighlightRect>,
+    /// Where to record this page's bounds (interactive windows only).
+    pub bounds_sink: Option<PageBoundsMap>,
+    /// Whether the highlighter tool is active (drives the cursor).
+    pub highlighting: bool,
+}
+
+/// A non-interactive page (the presentation window).
+pub fn page(
+    doc: &Document,
+    index: usize,
+    width: f32,
+    paint: &PagePaint,
+    theme: &Theme,
+) -> AnyElement {
+    render_page(doc, index, width, paint, theme, None)
+}
+
+/// A page that draws highlights and reports mouse input to the viewer.
+pub fn interactive_page(
+    doc: &Document,
+    index: usize,
+    width: f32,
+    paint: &PagePaint,
+    cx: &mut Context<PdfViewer>,
+    theme: &Theme,
+) -> AnyElement {
+    let cursor = if paint.highlighting {
+        CursorStyle::Crosshair
+    } else {
+        CursorStyle::Arrow
+    };
+
+    let mouse = MouseHandlers {
+        left_down: Box::new(cx.listener(
+            move |viewer: &mut PdfViewer, event: &MouseDownEvent, window, cx| {
+                viewer.page_mouse_down(index, event, window, cx)
+            },
+        )),
+        right_down: Box::new(cx.listener(
+            move |viewer: &mut PdfViewer, event: &MouseDownEvent, _window, cx| {
+                viewer.page_right_click(index, event, cx)
+            },
+        )),
+        on_move: Box::new(cx.listener(
+            move |viewer: &mut PdfViewer, event: &MouseMoveEvent, _window, cx| {
+                viewer.page_mouse_move(event, cx)
+            },
+        )),
+        left_up: Box::new(cx.listener(
+            move |viewer: &mut PdfViewer, _event: &MouseUpEvent, _window, cx| {
+                viewer.page_mouse_up(cx)
+            },
+        )),
+        left_up_out: Box::new(cx.listener(
+            move |viewer: &mut PdfViewer, _event: &MouseUpEvent, _window, cx| {
+                viewer.page_mouse_up(cx)
+            },
+        )),
+    };
+
+    render_page(doc, index, width, paint, theme, Some((cursor, mouse)))
+}
+
+/// The mouse listeners an interactive page forwards to the viewer.
+struct MouseHandlers {
+    left_down: Box<dyn Fn(&MouseDownEvent, &mut gpui::Window, &mut App) + 'static>,
+    right_down: Box<dyn Fn(&MouseDownEvent, &mut gpui::Window, &mut App) + 'static>,
+    on_move: Box<dyn Fn(&MouseMoveEvent, &mut gpui::Window, &mut App) + 'static>,
+    left_up: Box<dyn Fn(&MouseUpEvent, &mut gpui::Window, &mut App) + 'static>,
+    left_up_out: Box<dyn Fn(&MouseUpEvent, &mut gpui::Window, &mut App) + 'static>,
+}
+
+fn render_page(
+    doc: &Document,
+    index: usize,
+    width: f32,
+    paint: &PagePaint,
+    theme: &Theme,
+    mouse: Option<(CursorStyle, MouseHandlers)>,
+) -> AnyElement {
     let info = doc.pages()[index];
-    let width = px(width_px);
-    let height = px(info.height_at_width(width_px));
+    let width_px = px(width);
+    let height_px = px(info.height_at_width(width));
 
-    match doc.render_page(index, width_px.round() as i32) {
-        Ok(image) => rendered(image, width, height),
-        Err(error) => failed(index, error.to_string(), width, height, theme),
+    match doc.render_page(index, width.round() as i32) {
+        Ok(image) => {
+            let mut element = div()
+                .flex_none()
+                .relative()
+                .w(width_px)
+                .h(height_px)
+                .overflow_hidden()
+                .rounded_sm()
+                .shadow_lg()
+                .child(img(image).size_full());
+
+            if let Some((cursor, handlers)) = mouse {
+                element = element
+                    .cursor(cursor)
+                    .on_mouse_down(MouseButton::Left, handlers.left_down)
+                    .on_mouse_down(MouseButton::Right, handlers.right_down)
+                    .on_mouse_move(handlers.on_move)
+                    .on_mouse_up(MouseButton::Left, handlers.left_up)
+                    .on_mouse_up_out(MouseButton::Left, handlers.left_up_out);
+            }
+
+            element
+                .child(canvas_overlay(index, &paint.highlights, paint.preview, paint.bounds_sink.clone()))
+                .into_any_element()
+        }
+        Err(error) => failed(index, error.to_string(), width_px, height_px, theme),
     }
 }
 
-fn rendered(image: Arc<RenderImage>, width: gpui::Pixels, height: gpui::Pixels) -> AnyElement {
-    div()
-        .flex_none()
-        .w(width)
-        .h(height)
-        .overflow_hidden()
-        .rounded_sm()
-        .shadow_lg()
-        .child(img(image).size_full())
-        .into_any_element()
+/// The absolute overlay: paints highlight quads over the page and records
+/// the page's on-screen bounds for mouse hit-testing.
+fn canvas_overlay(
+    index: usize,
+    quads: &[HighlightRect],
+    preview: Option<HighlightRect>,
+    bounds_sink: Option<PageBoundsMap>,
+) -> impl IntoElement {
+    let mut all: Vec<HighlightRect> = quads.to_vec();
+    if let Some(preview) = preview {
+        all.push(preview);
+    }
+
+    canvas(
+        move |bounds, _window, _cx| bounds,
+        move |bounds, _prepaint, window, _cx| {
+            if let Some(sink) = &bounds_sink {
+                sink.borrow_mut().insert(index, bounds);
+            }
+            for quad in &all {
+                window.paint_quad(quad.quad_in(&bounds));
+            }
+        },
+    )
+    // Pin to the page's top-left explicitly: without insets, an absolutely
+    // positioned element lands at its *static* position (below the image),
+    // where the page's `overflow_hidden` clips it away.
+    .absolute()
+    .left_0()
+    .top_0()
+    .size_full()
 }
 
 fn failed(
     index: usize,
     error: String,
-    width: gpui::Pixels,
-    height: gpui::Pixels,
+    width: Pixels,
+    height: Pixels,
     theme: &Theme,
 ) -> AnyElement {
     div()

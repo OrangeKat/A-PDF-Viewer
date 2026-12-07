@@ -1,27 +1,71 @@
-//! The top bar: document name, position, zoom level, and errors.
+//! The top bar: document name, tool selection, highlighter swatches, page
+//! position, zoom, and the notes/present controls.
 
-use gpui::{div, prelude::*};
+use gpui::{Context, MouseButton, MouseUpEvent, Rgba, SharedString, Window, div, prelude::*};
 
-use crate::theme::Theme;
+use crate::{
+    theme::{self, Theme},
+    viewer::{PdfViewer, Tool},
+};
 
-/// Renders the toolbar.
-///
-/// `page` is the 1-based (current, total) indicator, `zoom` is the zoom
-/// multiplier, and `error` (if any) takes the place of the title so failures
-/// are impossible to miss.
-pub fn render(
-    theme: &Theme,
-    title: &str,
-    page: Option<(usize, usize)>,
-    zoom: f32,
-    error: Option<&str>,
-) -> impl IntoElement {
+/// Everything the toolbar needs to know. Snapshotted by the caller so this
+/// module never borrows the viewer's state directly.
+pub struct ToolbarState<'a> {
+    pub title: &'a str,
+    pub page: Option<(usize, usize)>,
+    pub zoom: f32,
+    pub error: Option<&'a str>,
+    pub tool: Tool,
+    pub highlight_color: Rgba,
+    pub notes_open: bool,
+}
+
+/// Renders the toolbar. `cx` is the viewer's context, used to wire button
+/// clicks back into it.
+pub fn render(theme: &Theme, state: &ToolbarState<'_>, cx: &mut Context<PdfViewer>) -> impl IntoElement {
+    let highlighting = state.tool == Tool::Highlighter;
+    let tool_group = div()
+        .flex()
+        .flex_row()
+        .gap_1()
+        .child(button(
+            theme,
+            "Select".into(),
+            state.tool == Tool::Select,
+            cx,
+            |viewer, _window, cx| viewer.set_tool(Tool::Select, cx),
+        ))
+        .child(button(
+            theme,
+            "Highlighter".into(),
+            highlighting,
+            cx,
+            move |viewer, _window, cx| {
+                viewer.set_tool(
+                    if highlighting {
+                        Tool::Select
+                    } else {
+                        Tool::Highlighter
+                    },
+                    cx,
+                )
+            },
+        ));
+
+    let swatches = div()
+        .flex()
+        .flex_row()
+        .gap_1()
+        .children(theme::highlight_colors().iter().map(|color| {
+            swatch(theme, *color, state.highlight_color == *color, cx)
+        }));
+
     div()
         .flex()
         .flex_row()
         .items_center()
-        .gap_4()
-        .px_4()
+        .gap_3()
+        .px_3()
         .py_2()
         .flex_none()
         .bg(theme.surface)
@@ -33,29 +77,109 @@ pub fn render(
                 .flex_1()
                 .min_w_0()
                 .overflow_x_hidden()
-                .child(match error {
+                .child(match state.error {
                     Some(error) => div().text_color(theme.error).child(error.to_string()),
-                    None => div().child(title.to_string()),
+                    None => div().child(state.title.to_string()),
                 }),
         )
-        // Right: position and zoom.
+        // Tools + swatches.
+        .child(tool_group)
+        .child(swatches)
+        // Position and zoom.
         .child(hint(
             theme,
-            match page {
+            match state.page {
                 Some((current, total)) => format!("{current} / {total}"),
                 None => "— / —".to_string(),
             },
         ))
-        .child(badge(theme, format!("{zoom:.0}%")))
+        .child(badge(theme, format!("{:.0}%", state.zoom * 100.0)))
+        // Pane and window controls.
+        .child(button(
+            theme,
+            "Notes".into(),
+            state.notes_open,
+            cx,
+            |viewer, window, cx| viewer.toggle_notes_pane(window, cx),
+        ))
+        .child(button(
+            theme,
+            "Present".into(),
+            false,
+            cx,
+            |viewer, _window, cx| viewer.open_presentation(cx),
+        ))
         // The one key worth advertising in the UI itself.
-        .child(hint(theme, "Ctrl+O".to_string()))
+        .child(hint(theme, "Ctrl+O".into()))
+}
+
+/// A clickable text button.
+fn button(
+    theme: &Theme,
+    label: SharedString,
+    active: bool,
+    cx: &mut Context<PdfViewer>,
+    on_click: impl Fn(&mut PdfViewer, &mut Window, &mut Context<PdfViewer>) + 'static,
+) -> gpui::AnyElement {
+    let listener = cx.listener(
+        move |viewer: &mut PdfViewer,
+              _: &MouseUpEvent,
+              window: &mut Window,
+              cx: &mut Context<PdfViewer>| on_click(viewer, window, cx),
+    );
+    div()
+        .flex_none()
+        .px_2()
+        .py_0p5()
+        .rounded_md()
+        .map(|this| {
+            if active {
+                this.bg(theme::translucent(theme.accent, 0.25))
+                    .text_color(theme.accent)
+            } else {
+                this.text_color(theme.text_muted)
+            }
+        })
+        .hover(|this| {
+            this.bg(theme::translucent(theme.border, 0.5))
+                .cursor_pointer()
+        })
+        .on_mouse_up(MouseButton::Left, listener)
+        .child(label)
+        .into_any_element()
+}
+
+/// A highlighter color swatch.
+fn swatch(
+    theme: &Theme,
+    color: Rgba,
+    selected: bool,
+    cx: &mut Context<PdfViewer>,
+) -> gpui::AnyElement {
+    let listener = cx.listener(
+        move |viewer: &mut PdfViewer, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<PdfViewer>| {
+            viewer.set_highlight_color(color, cx);
+        },
+    );
+    div()
+        .flex_none()
+        .size_4()
+        .rounded_full()
+        .bg(theme::translucent(color, 0.9))
+        .map(|this| {
+            if selected {
+                this.border_2().border_color(theme.text)
+            } else {
+                this.border_1().border_color(theme.border)
+            }
+        })
+        .hover(|this| this.cursor_pointer())
+        .on_mouse_up(MouseButton::Left, listener)
+        .into_any_element()
 }
 
 fn hint(theme: &Theme, text: String) -> impl IntoElement {
-    div()
-        .flex_none()
-        .text_color(theme.text_muted)
-        .child(text)
+    div().flex_none().text_color(theme.text_muted).child(text)
 }
 
 /// An accented readout (the zoom level).

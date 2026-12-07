@@ -3768,6 +3768,7 @@ dependencies = [
  "gpui",
  "image",
  "pdfium-render",
+ "unicode-segmentation",
 ]
 
 [[package]]

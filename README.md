@@ -5,24 +5,46 @@ A minimal, fast, keyboard-first PDF viewer built with
 [Pdfium](https://github.com/google/pdfium) (Chrome's PDF engine) via
 [pdfium-render](https://github.com/ajrcarey/pdfium-render).
 
-**Status:** project skeleton. The full pipeline works end to end — open a
-file, render pages to GPU textures, scroll, zoom — and the interesting
-performance work is mapped out in `TODO` comments (and below).
+**What works:** open and render PDFs, smooth scrolling, zoom, a highlighter
+with a color picker, a markdown notes pane beside the document, and a
+presentation window for screen sharing. See the keybinding table below.
+
+## Features
+
+- **Highlighter** — press `h` (or click the toolbar), drag over a page to lay
+  down a translucent highlight; pick colors from the swatches; right-click a
+  highlight to erase it; `Esc` returns to the select tool. Highlights are
+  app-level annotations (kept in memory, not written into the PDF file).
+- **Notes pane** — `Ctrl+N` toggles a markdown editor beside the document.
+  It styles headings, lists, quotes, code fences, `**bold**`, `*italic*` and
+  `` `code` `` as you type, and autosaves to a sidecar file next to the PDF
+  (`thing.pdf.notes.md`), loading it back on open.
+- **Presentation mode** — `F5` opens a second window showing only the PDF,
+  fit to that window's width, tracking the page you're on. Screen-share
+  *that window* in your meeting app while you keep the main window — notes
+  included — for yourself. Page keys work in either window; `Esc` closes it.
+
+Tip: `pdf-viewer --demo file.pdf` seeds sample highlights, notes, the split
+pane and the presentation window so you can see everything at once.
 
 ## Project layout
 
 ```
 src/
-├── main.rs          Entry point: window creation, CLI arg, focus
-├── viewer.rs        Root view: state, layout, actions, scrolling, zoom
-├── toolbar.rs       Top bar: file name, page indicator, zoom, errors
-├── page.rs          One page as an element (image, or placeholder on error)
-├── theme.rs         Colors and shared styling knobs
+├── main.rs           Entry point: window creation, CLI args, focus
+├── viewer.rs         Root view: state, layout, tools, scrolling, zoom
+├── notes.rs          Markdown notes editor (custom gpui text element)
+├── markdown.rs       Tiny markdown model used to style notes live
+├── presentation.rs   The audience-facing presentation window
+├── highlight.rs      Highlight annotation model (page-fraction rects)
+├── toolbar.rs        Top bar: tools, swatches, page/zoom, pane controls
+├── page.rs           One page: image + highlight overlay + mouse wiring
+├── theme.rs          Colors and shared styling knobs
 └── pdf/
-    ├── mod.rs       Module map
-    ├── pdfium.rs    Native library discovery + process-wide init
-    ├── document.rs  Document: page geometry, cache, render entry point
-    └── render.rs    Pdfium bitmap → gpui image, page cache
+    ├── mod.rs        Module map
+    ├── pdfium.rs     Native library discovery + process-wide init
+    ├── document.rs   Document: page geometry, cache, render entry point
+    └── render.rs     Pdfium bitmap → gpui image, page cache
 ```
 
 The UI layer never touches pdfium directly; it only talks to `pdf::Document`.
@@ -87,8 +109,28 @@ cargo update -p libc --precise 0.2.189
 If a plain `cargo update` later succeeds without those pins, the ecosystem
 fixed itself — drop them.
 
+## Architecture notes
+
+A few decisions worth knowing before you dig in:
+
+- **Rendering is read-only.** `Document::render_page` takes `&self` (the page
+  cache is interiorly mutable), because two windows render the same document
+  concurrently. Relatedly, the presentation window never *updates* the
+  viewer entity from its render — gpui forbids re-entering an entity that is
+  mid-update, so opening that window is deferred past the current update.
+- **Key dispatch is depth-based.** The page column has its own focus handle
+  and `Pages` key context; plain-letter bindings hang there so they lose to
+  text input when the notes editor (a descendant of the viewer's root) has
+  focus. Modifier bindings stay on the root context and work everywhere.
+- **Mouse coordinates land in page fractions.** Each page's on-screen bounds
+  are recorded by its overlay canvas every frame; clicks are localized
+  against those bounds, so highlights survive zoom and resize.
+
 
 ## Keybindings
+
+Page keys are scoped to the page column, so they never steal typing in the
+notes editor; modifier keys work everywhere.
 
 | Key                            | Action                          |
 |--------------------------------|---------------------------------|
@@ -100,11 +142,18 @@ fixed itself — drop them.
 | `Shift+G` / `End`              | Last page                       |
 | `Ctrl+=` / `Ctrl+-`            | Zoom in / out                   |
 | `Ctrl+0`                       | Reset zoom                      |
+| `h`                            | Toggle the highlighter          |
+| *drag on page* / *right-click* | lay down / erase a highlight    |
+| `Esc`                          | Cancel drag, back to select     |
+| `Ctrl+N`                       | Toggle the notes pane           |
+| `Ctrl+S`                       | Save notes now                  |
+| `F5`                           | Open presentation window        |
 | `Ctrl+Q`                       | Quit                            |
 
-Mouse wheel scrolling works out of the box (gpui's scroll container).
-Bindings are scoped to the viewer's key context and registered in
-`viewer.rs::init` — rebind them there.
+Mouse wheel scrolling works out of the box (gpui's scroll container), and the
+presentation window follows your scrolling and paging. All bindings are
+declared in `viewer.rs::init` (plus `notes.rs` and `presentation.rs` for their
+own contexts) — rebind them there.
 
 ## Roadmap
 
@@ -117,12 +166,13 @@ Roughly in the order they'd pay off:
   page column for gpui's `uniform_list`/`list`, or window it around the
   viewport (the math in `viewer.rs` already knows every page's height).
 - **Fit-to-width / fit-page zoom** — pages render at a fixed base width;
-  drive it from `window.viewport_size()` instead, recompute on resize.
-- **Ctrl+wheel zoom** — needs care not to double-handle wheel events with
-  the scroll container; gpui's `on_scroll_event` is the hook.
-- **File drops** — gpui ships a drag-and-drop example to copy from.
-- **Password-protected files**, **document outline/bookmarks**, **text
-  search** (pdfium-render exposes page text), **recent files / tabs**.
+  drive it from `window.viewport_size()` instead, recompute on resize (the
+  presentation window already does this).
+- **Highlight persistence** — highlights live in memory; store them in the
+  sidecar next to the notes (or export annotated PDFs via pdfium).
+- **Ctrl+wheel zoom**, **file drops**, **password-protected files**,
+  **document outline/bookmarks**, **text search** (pdfium-render exposes
+  page text), **recent files / tabs**, and an **undo stack** for highlights.
 
 ## License note
 

@@ -1,6 +1,6 @@
 //! An open PDF: page geometry, rendering, and the page cache.
 
-use std::{path::Path, path::PathBuf, sync::Arc};
+use std::{cell::RefCell, path::Path, path::PathBuf, sync::Arc};
 
 use anyhow::{anyhow, Result};
 use gpui::RenderImage;
@@ -36,13 +36,17 @@ impl PageInfo {
 ///
 /// Cheap to hold: pdfium loads pages lazily, so opening is O(1) for most
 /// files and page data only materializes when a page is rendered.
+///
+/// Rendering takes `&self` (the page cache is interiorly mutable), so any
+/// view can rasterize pages from a shared borrow — important, because two
+/// windows render the same document.
 // TODO: prompt for a password when pdfium rejects the file with
 // `PdfiumError::PasswordRequired` instead of surfacing a raw error.
 pub struct Document {
     pdf: PdfDocument<'static>,
     path: PathBuf,
     pages: Vec<PageInfo>,
-    cache: PageCache,
+    cache: RefCell<PageCache>,
 }
 
 impl Document {
@@ -67,7 +71,7 @@ impl Document {
             pdf,
             path: path.to_path_buf(),
             pages,
-            cache: PageCache::default(),
+            cache: RefCell::new(PageCache::default()),
         })
     }
 
@@ -101,12 +105,12 @@ impl Document {
     ///
     /// Results are cached per (page, width). Rendering happens on the calling
     /// thread — see `render.rs` for the background-rendering plan.
-    pub fn render_page(&mut self, index: usize, width_px: i32) -> Result<Arc<RenderImage>> {
-        if let Some(hit) = self.cache.get(index, width_px) {
+    pub fn render_page(&self, index: usize, width_px: i32) -> Result<Arc<RenderImage>> {
+        if let Some(hit) = self.cache.borrow().get(index, width_px) {
             return Ok(hit);
         }
         let image = render::page_to_image(&self.pdf, index, width_px)?;
-        self.cache.insert(index, width_px, image.clone());
+        self.cache.borrow_mut().insert(index, width_px, image.clone());
         Ok(image)
     }
 }

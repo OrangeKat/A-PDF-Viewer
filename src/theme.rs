@@ -41,3 +41,23 @@ impl Theme {
         }
     }
 }
+
+/// Highlighter swatches, in toolbar display order.
+pub fn highlight_colors() -> [Rgba; 5] {
+    [
+        rgb(0xffd60a), // yellow
+        rgb(0x70e085), // green
+        rgb(0x5cc5ff), // blue
+        rgb(0xff8fab), // pink
+        rgb(0xffa94d), // orange
+    ]
+}
+
+/// Opacity used when painting highlight quads over a page.
+pub const HIGHLIGHT_ALPHA: f32 = 0.35;
+
+/// An [`Rgba`] with its alpha scaled — `Rgba` has no `opacity` of its own,
+/// so all translucent UI colors go through here.
+pub fn translucent(color: Rgba, alpha: f32) -> gpui::Hsla {
+    gpui::Hsla::from(color).opacity(alpha)
+}
