@@ -92,23 +92,27 @@ jobs:
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Fetch the matching pdfium binary
-        shell: bash
+      - name: Fetch the matching pdfium binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          if [ "${{ matrix.platform }}" = "windows-x64" ]; then
-            curl -fL -o pdfium.zip "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-win-x64.zip"
-            mkdir -p pdfium
-            tar -xf pdfium.zip -C pdfium
-          else
-            curl -fL -o pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-linux-x64.tgz"
-            tar xzf pdfium.tgz
-          fi
+          $url = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F$($env:PDFIUM_BUILD)/pdfium-win-x64.zip"
+          curl.exe -fL -o pdfium.zip $url
+          Expand-Archive -Path pdfium.zip -DestinationPath pdfium -Force
+
+      - name: Fetch the matching pdfium binary (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -fL -o pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_BUILD}/pdfium-linux-x64.tgz"
+          tar xzf pdfium.tgz
 
       - name: Stage the portable package
         shell: bash
         run: |
           BINARY=apv
-          [ "${{ matrix.platform }}" = "windows-x64" ] && BINARY=apv.exe
+          if [ "${{ matrix.platform }}" = "windows-x64" ]; then
+            BINARY=apv.exe
+          fi
           STAGE="stage/${{ matrix.platform }}"
           mkdir -p "$STAGE/libs"
           cp "target/${{ matrix.target }}/release/$BINARY" "$STAGE/$BINARY"
