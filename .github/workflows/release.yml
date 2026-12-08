@@ -16,8 +16,18 @@ name: Release
 
 on:
   push:
+    # Every push to main publishes a release (auto-tagged v<version>), so
+    # bugfixes ship with a commit — no tagging step. Tags are reserved for
+    # majors (v1, v2, ...), which still publish as N.0.0.
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+
+# Newest push wins: cancel an in-flight build so `releases/latest` always
+# points at the most recent commit.
+concurrency:
+  group: release
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -154,7 +164,7 @@ jobs:
           path: upload
 
   release:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     needs: [version, build]
     runs-on: ubuntu-latest
     steps:
@@ -165,10 +175,11 @@ jobs:
       - name: Compute update-manifest.json
         run: |
           VERSION="${{ needs.version.outputs.version }}"
-          # Tag pushes use their tag. Manual runs publish a patch release
-          # tagged v<version> (not a major tag, so the version formula that
-          # counts from vN is unaffected).
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          # Tag pushes use their tag (majors). Everything else — pushes to
+          # main and manual runs — publishes a patch release tagged
+          # v<version>; vN major tags are untouched, so the version formula
+          # that counts from the last major keeps working.
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="v${VERSION}"
             echo "RELEASE_TARGET=${GITHUB_SHA}" >> "$GITHUB_ENV"
           else

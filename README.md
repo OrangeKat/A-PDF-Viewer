@@ -211,19 +211,17 @@ Versions are derived from git, never hand-edited:
 [latest major tag].[merge commits since that tag].[commits since that tag]
 ```
 
-Only **major releases are tagged** — `v1`, `v2`, … — so tagging is the
-entire manual step:
+**Releases are automatic**: every push to `main` builds, packages, and
+publishes a release tagged `v<computed version>` — ship a bugfix with a
+commit, and installed apps pick it up with `Ctrl+Shift+U`. Superseded
+runs are cancelled, so the newest commit is always the newest release.
 
-```sh
-git tag v1 && git push origin v1    # releases v1.0.0
-```
+Tags are reserved for **majors** (`v1`, `v2`, …): pushing one publishes
+`N.0.0` and becomes the baseline for the counts. Everything after is
+numbered automatically (`v1` + 2 merges + 17 commits → `1.2.17`). A
+manual Actions → Release → Run workflow behaves like a push.
 
-Everything after a tag is numbered automatically (`v1` + 2 merges + 17
-commits → `1.2.17`), with no tag meaning major 0 counted from the first
-commit. For a **patch release without a major bump**, run the Release
-workflow manually (Actions → Release → Run workflow): it publishes and
-tags `v<computed version>` (e.g. `v1.0.17`), which doesn't move the
-major-tag baseline. `build.rs` bakes the computed version into the binary
+`build.rs` bakes the computed version into the binary
 (shown in the title bar and toolbar, and reported to the update channel),
 and the release workflow applies the same formula to the manifest. Note:
 builds without git metadata (e.g. from a source tarball) fall back to
