@@ -92,6 +92,14 @@ const SCROLLBAR_TRACK_WIDTH: f32 = 10.0;
 const SCROLLBAR_THUMB_WIDTH: f32 = 6.0;
 const MIN_SCROLLBAR_THUMB_HEIGHT: f32 = 24.0;
 
+/// Notes pane sizing. The pane is resizable by dragging its divider and can
+/// be double-clicked to return to the default width.
+const NOTES_DEFAULT_WIDTH_PX: f32 = 420.0;
+const NOTES_MIN_WIDTH_PX: f32 = 260.0;
+const NOTES_MAX_WIDTH_PX: f32 = 1_000.0;
+/// Minimum width kept for the page column when the notes pane is wide.
+const PAGES_MIN_WIDTH_PX: f32 = 360.0;
+
 /// The system titlebar is replaced by a themed one on platforms where gpui
 /// supports transparent titlebars; elsewhere the window manager draws it.
 pub(crate) const CUSTOM_TITLEBAR: bool = cfg!(any(windows, target_os = "macos"));
@@ -122,6 +130,13 @@ struct DragState {
 struct ScrollbarDrag {
     start_y: f32,
     start_scrolled: f32,
+}
+
+/// A notes-pane divider drag in progress.
+#[derive(Clone, Copy)]
+struct NotesResize {
+    start_x: f32,
+    start_width: f32,
 }
 
 /// One undoable highlight change: quads added and/or replaced.
@@ -157,6 +172,10 @@ pub struct PdfViewer {
     update_available: Option<String>,
     /// Scrollbar thumb drag in progress.
     scrollbar_drag: Option<ScrollbarDrag>,
+    /// Width of the notes pane, in logical pixels.
+    notes_width: f32,
+    /// Notes divider drag in progress.
+    notes_resize: Option<NotesResize>,
     /// Next annotation group id (quads from one drag share it).
     next_group: u32,
     /// Undo/redo stacks for highlight edits.
@@ -191,6 +210,8 @@ impl PdfViewer {
             update_status: None,
             update_available: None,
             scrollbar_drag: None,
+            notes_width: NOTES_DEFAULT_WIDTH_PX,
+            notes_resize: None,
             next_group: 1,
             history: Vec::new(),
             redo_stack: Vec::new(),
@@ -473,6 +494,9 @@ impl PdfViewer {
     pub(crate) fn toggle_notes_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.notes_open = !self.notes_open;
         if self.notes_open {
+            // Opening on a narrow window must not squeeze the pages away.
+            let viewport = window.viewport_size().width.to_f64() as f32;
+            self.notes_width = Self::clamp_notes_width(self.notes_width, viewport);
             // Start typing right away.
             window.focus(&self.notes.focus_handle(cx));
         } else {
@@ -493,6 +517,9 @@ impl PdfViewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.notes_resize.is_some() || self.scrollbar_drag.is_some() {
+            return;
+        }
         window.focus(&self.pages_handle);
         let Some(point) = self.page_point(index, &event.position) else {
             return;
@@ -522,6 +549,9 @@ impl PdfViewer {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.notes_resize.is_some() || self.scrollbar_drag.is_some() {
+            return;
+        }
         // A selection grows only while the left button is held.
         if self.tool == Tool::Select && event.pressed_button == Some(MouseButton::Left) {
             if let Some(point) = self.page_point(index, &event.position) {
@@ -569,6 +599,9 @@ impl PdfViewer {
     }
 
     pub(crate) fn page_mouse_up(&mut self, cx: &mut Context<Self>) {
+        if self.notes_resize.is_some() || self.scrollbar_drag.is_some() {
+            return;
+        }
         if self.tool == Tool::Select {
             // A selection needs both a real drag and text under at least one
             // endpoint; a plain click clears it.
@@ -831,6 +864,63 @@ impl PdfViewer {
         self.scrollbar_drag = None;
     }
 
+    // -- Notes pane resizing ---------------------------------------------------
+
+    /// Clamps a notes width so the pane stays usable and the page column
+    /// keeps at least `PAGES_MIN_WIDTH_PX` on narrower windows.
+    fn clamp_notes_width(width: f32, viewport: f32) -> f32 {
+        let max = (viewport - PAGES_MIN_WIDTH_PX)
+            .clamp(NOTES_MIN_WIDTH_PX, NOTES_MAX_WIDTH_PX);
+        width.clamp(NOTES_MIN_WIDTH_PX, max)
+    }
+
+    fn notes_resize_start(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let viewport = window.viewport_size().width.to_f64() as f32;
+        if event.click_count >= 2 {
+            self.notes_width = Self::clamp_notes_width(NOTES_DEFAULT_WIDTH_PX, viewport);
+            self.notes_resize = None;
+            cx.notify();
+            return;
+        }
+        self.notes_width = Self::clamp_notes_width(self.notes_width, viewport);
+        self.notes_resize = Some(NotesResize {
+            start_x: event.position.x.to_f64() as f32,
+            start_width: self.notes_width,
+        });
+        cx.notify();
+    }
+
+    fn notes_resize_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.notes_resize else {
+            return;
+        };
+        let delta = event.position.x.to_f64() as f32 - drag.start_x;
+        let viewport = window.viewport_size().width.to_f64() as f32;
+        self.notes_width = Self::clamp_notes_width(drag.start_width - delta, viewport);
+        cx.notify();
+    }
+
+    fn notes_resize_end(
+        &mut self,
+        _: &MouseUpEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.notes_resize.take().is_some() {
+            cx.notify();
+        }
+    }
+
     // -- Custom titlebar (Windows/macOS) ---------------------------------------
 
     pub(crate) fn titlebar_drag(
@@ -843,18 +933,18 @@ impl PdfViewer {
             self.toggle_maximize(window);
         } else {
             #[cfg(windows)]
-            win32::start_drag();
+            win32::start_drag(window);
             #[cfg(not(windows))]
             window.start_window_move();
         }
     }
 
     /// Maximize the window, or restore it when it is already maximized.
-    pub(crate) fn toggle_maximize(&mut self, _window: &mut Window) {
+    pub(crate) fn toggle_maximize(&mut self, window: &mut Window) {
         #[cfg(windows)]
-        win32::toggle_maximize();
+        win32::toggle_maximize(window);
         #[cfg(not(windows))]
-        _window.zoom_window();
+        window.zoom_window();
     }
 
     pub(crate) fn window_minimize(
@@ -863,6 +953,9 @@ impl PdfViewer {
         window: &mut Window,
         _cx: &mut Context<Self>,
     ) {
+        #[cfg(windows)]
+        win32::minimize(window);
+        #[cfg(not(windows))]
         window.minimize_window();
     }
 
@@ -1390,7 +1483,8 @@ impl Render for PdfViewer {
             None => empty_state(&theme).into_any_element(),
         };
 
-        // The body row: pages, plus the notes pane when toggled.
+        // The body row: pages, a draggable divider, and the notes pane when
+        // toggled. The divider keeps the notes pane width user-controlled.
         let mut body = div()
             .flex_1()
             .min_h_0()
@@ -1398,8 +1492,18 @@ impl Render for PdfViewer {
             .flex_row()
             .child(content);
         if self.notes_open {
-            body = body.child(notes_pane(&theme, &self.notes));
+            let viewport = window.viewport_size().width.to_f64() as f32;
+            let notes_width = Self::clamp_notes_width(self.notes_width, viewport);
+            body = body
+                .child(notes_divider(&theme, cx))
+                .child(notes_pane(&theme, &self.notes, notes_width));
         }
+        // Listen for resize drags on the whole row, not just the 5 px
+        // divider: a fast cursor can leave the handle between frames.
+        body = body
+            .on_mouse_move(cx.listener(Self::notes_resize_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::notes_resize_end))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::notes_resize_end));
 
         let mut root = div()
             .id("apv")
@@ -1465,11 +1569,27 @@ impl Focusable for PdfViewer {
     }
 }
 
-/// The markdown notes pane.
-fn notes_pane(theme: &Theme, notes: &Entity<NotesEditor>) -> impl IntoElement {
+/// The draggable separator between the page column and the notes pane.
+///
+/// Double-clicking it resets the pane to its default width.
+fn notes_divider(theme: &Theme, cx: &mut Context<PdfViewer>) -> gpui::AnyElement {
+    let hover = theme::translucent(theme.accent, 0.7);
     div()
         .flex_none()
-        .w(px(420.))
+        .w(px(5.))
+        .h_full()
+        .cursor(CursorStyle::ResizeLeftRight)
+        .bg(theme::translucent(theme.border, 0.7))
+        .hover(move |this| this.bg(hover))
+        .on_mouse_down(MouseButton::Left, cx.listener(PdfViewer::notes_resize_start))
+        .into_any_element()
+}
+
+/// The markdown notes pane at the requested width.
+fn notes_pane(theme: &Theme, notes: &Entity<NotesEditor>, width: f32) -> impl IntoElement {
+    div()
+        .flex_none()
+        .w(px(width))
         .flex()
         .flex_col()
         .border_l_1()
@@ -1587,6 +1707,17 @@ mod tests {
         // Disjoint: keep both.
         let disjoint = HighlightRect::new(0, 0.60, 0.60, 0.80, 0.64, color);
         assert!(!quads_overlap_significantly(&base, &disjoint));
+    }
+
+    #[test]
+    fn notes_width_is_clamped_to_usable_bounds() {
+        // Wide window: normal values pass through, extremes clamp.
+        assert_eq!(PdfViewer::clamp_notes_width(500.0, 2_000.0), 500.0);
+        assert_eq!(PdfViewer::clamp_notes_width(10.0, 2_000.0), NOTES_MIN_WIDTH_PX);
+        assert_eq!(PdfViewer::clamp_notes_width(5_000.0, 2_000.0), NOTES_MAX_WIDTH_PX);
+        // Narrow window: the page column keeps its minimum, so the notes
+        // pane stops shrinking at its own minimum.
+        assert_eq!(PdfViewer::clamp_notes_width(500.0, 500.0), NOTES_MIN_WIDTH_PX);
     }
 
     #[test]

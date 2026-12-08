@@ -1,6 +1,11 @@
 //! An open PDF: page geometry, rendering, and the page cache.
 
-use std::{cell::RefCell, path::Path, path::PathBuf, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::{anyhow, Result};
 use gpui::RenderImage;
@@ -22,6 +27,36 @@ pub struct CharBox {
     pub y1: f32,
     /// The glyph's character, used to reconstruct selected text.
     pub ch: char,
+}
+
+/// How many pages of extracted glyph boxes to keep. Selection and the
+/// highlighter only need the visible page, so old entries are dropped to keep
+/// memory flat in long documents.
+const GLYPH_CACHE_PAGES: usize = 64;
+
+/// A small FIFO cache of extracted glyph boxes, keyed by page.
+#[derive(Default)]
+struct GlyphCache {
+    entries: HashMap<usize, Arc<Vec<CharBox>>>,
+    order: VecDeque<usize>,
+}
+
+impl GlyphCache {
+    fn get(&self, page: usize) -> Option<Arc<Vec<CharBox>>> {
+        self.entries.get(&page).cloned()
+    }
+
+    fn insert(&mut self, page: usize, boxes: Arc<Vec<CharBox>>) {
+        if self.entries.insert(page, boxes).is_none() {
+            self.order.push_back(page);
+        }
+        while self.entries.len() > GLYPH_CACHE_PAGES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+    }
 }
 
 /// Geometry of one page, in PDF points (1 pt = 1/72").
@@ -60,7 +95,7 @@ pub struct Document {
     path: PathBuf,
     pages: Vec<PageInfo>,
     cache: RefCell<PageCache>,
-    chars: RefCell<std::collections::HashMap<usize, Arc<Vec<CharBox>>>>,
+    chars: RefCell<GlyphCache>,
 }
 
 impl Document {
@@ -86,7 +121,7 @@ impl Document {
             path: path.to_path_buf(),
             pages,
             cache: RefCell::new(PageCache::default()),
-            chars: RefCell::new(std::collections::HashMap::new()),
+            chars: RefCell::new(GlyphCache::default()),
         })
     }
 
@@ -122,7 +157,10 @@ impl Document {
             return Ok(hit);
         }
         let image = render::page_to_image(&self.pdf, index, width_px)?;
-        self.cache.borrow_mut().insert(index, width_px, image.clone());
+        let bytes = image.as_bytes(0).map_or(0, <[u8]>::len);
+        self.cache
+            .borrow_mut()
+            .insert(index, width_px, image.clone(), bytes);
         Ok(image)
     }
 
@@ -130,13 +168,12 @@ impl Document {
     /// the text highlighter to snap selections to actual text (the way
     /// Firefox's PDF viewer does). Empty when the page has no text layer.
     pub fn page_char_boxes(&self, index: usize) -> Arc<Vec<CharBox>> {
-        if let Some(hit) = self.chars.borrow().get(&index) {
-            return hit.clone();
+        if let Some(hit) = self.chars.borrow().get(index) {
+            return hit;
         }
-        let boxes = self.extract_char_boxes(index).unwrap_or_default();
-        let arc = Arc::new(boxes);
-        self.chars.borrow_mut().insert(index, arc.clone());
-        arc
+        let boxes = Arc::new(self.extract_char_boxes(index).unwrap_or_default());
+        self.chars.borrow_mut().insert(index, boxes.clone());
+        boxes
     }
 
     fn extract_char_boxes(&self, index: usize) -> Result<Vec<CharBox>> {
@@ -186,5 +223,54 @@ impl Document {
             });
         }
         Ok(boxes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glyph() -> CharBox {
+        CharBox {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 0.1,
+            y1: 0.1,
+            ch: 'a',
+        }
+    }
+
+    #[test]
+    fn page_height_preserves_aspect_ratio() {
+        let page = PageInfo {
+            width_pt: 612.0,
+            height_pt: 792.0,
+        };
+        let height = page.height_at_width(800.0);
+        assert!((height - 800.0 * 792.0 / 612.0).abs() < 1e-4);
+        assert_eq!(PageInfo { width_pt: 0.0, height_pt: 792.0 }.height_at_width(800.0), 0.0);
+    }
+
+    #[test]
+    fn glyph_cache_evicts_the_oldest_page() {
+        let mut cache = GlyphCache::default();
+        for page in 0..GLYPH_CACHE_PAGES {
+            cache.insert(page, Arc::new(vec![glyph()]));
+        }
+        cache.insert(GLYPH_CACHE_PAGES, Arc::new(vec![glyph()]));
+
+        assert!(cache.get(0).is_none(), "oldest page is dropped");
+        assert!(cache.get(1).is_some());
+        assert!(cache.get(GLYPH_CACHE_PAGES).is_some());
+    }
+
+    #[test]
+    fn glyph_cache_replacement_does_not_grow_the_order() {
+        let mut cache = GlyphCache::default();
+        for _ in 0..(GLYPH_CACHE_PAGES * 2) {
+            cache.insert(0, Arc::new(vec![glyph()]));
+        }
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.order.len(), 1);
     }
 }

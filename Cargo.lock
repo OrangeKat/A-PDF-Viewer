@@ -76,6 +76,7 @@ dependencies = [
  "gpui",
  "image",
  "pdfium-render",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "sha2 0.10.9",

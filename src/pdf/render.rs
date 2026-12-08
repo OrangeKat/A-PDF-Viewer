@@ -13,9 +13,11 @@ use gpui::RenderImage;
 use pdfium_render::prelude::*;
 
 /// How many rasterized pages to keep around, at most, per open document.
-// TODO(perf): size this in megabytes rather than page counts, and evict by
-// distance from the viewport instead of insertion order.
 const PAGE_CACHE_CAPACITY: usize = 16;
+
+/// Soft cap on raster memory per document. One page is always kept even if
+/// it alone exceeds this, so a single oversized page still renders.
+const PAGE_CACHE_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct PageCacheKey {
@@ -23,14 +25,23 @@ struct PageCacheKey {
     width_px: i32,
 }
 
+struct CachedPage {
+    image: Arc<RenderImage>,
+    bytes: usize,
+}
+
 /// A tiny FIFO cache of rendered pages, keyed on (page, render width).
 ///
 /// Good enough to make scrolling smooth - each page rasterizes once per zoom
-/// level - and deliberately simple. See the TODOs for the real design.
+/// level - and deliberately simple. Memory is bounded twice: by page count
+/// and by the approximate byte size of the BGRA buffers, so a document full
+/// of tall pages cannot grow the cache without limit.
 pub struct PageCache {
     capacity: usize,
-    entries: HashMap<PageCacheKey, Arc<RenderImage>>,
+    max_bytes: usize,
+    entries: HashMap<PageCacheKey, CachedPage>,
     insertion_order: VecDeque<PageCacheKey>,
+    bytes: usize,
 }
 
 impl Default for PageCache {
@@ -40,30 +51,49 @@ impl Default for PageCache {
 }
 
 impl PageCache {
+    /// Creates a count-bounded cache with the default byte budget. Useful in
+    /// tests and for callers that do not care about memory accounting.
     pub fn new(capacity: usize) -> Self {
+        Self::with_budget(capacity, PAGE_CACHE_BYTES)
+    }
+
+    /// Creates a cache bounded by both entry count and total bytes.
+    pub fn with_budget(capacity: usize, max_bytes: usize) -> Self {
         Self {
             capacity: capacity.max(1),
+            max_bytes,
             entries: HashMap::new(),
             insertion_order: VecDeque::new(),
+            bytes: 0,
         }
     }
 
     pub fn get(&self, page: usize, width_px: i32) -> Option<Arc<RenderImage>> {
         self.entries
             .get(&PageCacheKey { page, width_px })
-            .cloned()
+            .map(|cached| cached.image.clone())
     }
 
-    pub fn insert(&mut self, page: usize, width_px: i32, image: Arc<RenderImage>) {
+    /// Inserts a page image and its approximate byte size, evicting the
+    /// oldest entries until both budgets are satisfied.
+    pub fn insert(&mut self, page: usize, width_px: i32, image: Arc<RenderImage>, bytes: usize) {
         let key = PageCacheKey { page, width_px };
-        if self.entries.insert(key, image).is_none() {
+        if let Some(previous) = self.entries.insert(key, CachedPage { image, bytes }) {
+            self.bytes = self.bytes.saturating_sub(previous.bytes);
+        } else {
             self.insertion_order.push_back(key);
         }
-        while self.entries.len() > self.capacity {
+        self.bytes = self.bytes.saturating_add(bytes);
+
+        while (self.entries.len() > self.capacity || self.bytes > self.max_bytes)
+            && self.entries.len() > 1
+        {
             let Some(evicted) = self.insertion_order.pop_front() else {
                 break;
             };
-            self.entries.remove(&evicted);
+            if let Some(cached) = self.entries.remove(&evicted) {
+                self.bytes = self.bytes.saturating_sub(cached.bytes);
+            }
         }
     }
 }
@@ -125,7 +155,7 @@ mod tests {
     fn cache_distinguishes_page_and_width() {
         let mut cache = PageCache::new(4);
         let first = image();
-        cache.insert(0, 800, first.clone());
+        cache.insert(0, 800, first.clone(), 100);
         assert!(cache.get(0, 800).is_some_and(|hit| Arc::ptr_eq(&hit, &first)));
         assert!(cache.get(0, 900).is_none());
         assert!(cache.get(1, 800).is_none());
@@ -134,9 +164,9 @@ mod tests {
     #[test]
     fn cache_evicts_the_oldest_entry() {
         let mut cache = PageCache::new(2);
-        cache.insert(0, 800, image());
-        cache.insert(1, 800, image());
-        cache.insert(2, 800, image());
+        cache.insert(0, 800, image(), 100);
+        cache.insert(1, 800, image(), 100);
+        cache.insert(2, 800, image(), 100);
 
         assert!(cache.get(0, 800).is_none(), "oldest entry is evicted");
         assert!(cache.get(1, 800).is_some());
@@ -146,12 +176,12 @@ mod tests {
     #[test]
     fn replacing_a_key_keeps_its_fifo_position() {
         let mut cache = PageCache::new(2);
-        cache.insert(0, 800, image());
-        cache.insert(1, 800, image());
+        cache.insert(0, 800, image(), 100);
+        cache.insert(1, 800, image(), 100);
         // Replacing page 0 does not make it newly inserted: it is still the
         // oldest entry and is evicted first.
-        cache.insert(0, 800, image());
-        cache.insert(2, 800, image());
+        cache.insert(0, 800, image(), 100);
+        cache.insert(2, 800, image(), 100);
 
         assert!(cache.get(0, 800).is_none());
         assert!(cache.get(1, 800).is_some());
@@ -161,7 +191,40 @@ mod tests {
     #[test]
     fn capacity_is_at_least_one() {
         let mut cache = PageCache::new(0);
-        cache.insert(0, 800, image());
+        cache.insert(0, 800, image(), 100);
+        assert!(cache.get(0, 800).is_some());
+    }
+
+    #[test]
+    fn cache_evicts_when_over_the_byte_budget() {
+        let mut cache = PageCache::with_budget(8, 250);
+        cache.insert(0, 800, image(), 100);
+        cache.insert(1, 800, image(), 100);
+        assert!(cache.get(0, 800).is_some());
+
+        cache.insert(2, 800, image(), 100);
+        assert!(cache.get(0, 800).is_none(), "oldest entry frees its bytes");
+        assert!(cache.get(1, 800).is_some());
+        assert!(cache.get(2, 800).is_some());
+    }
+
+    #[test]
+    fn replacing_an_entry_updates_its_byte_accounting() {
+        let mut cache = PageCache::with_budget(8, 250);
+        cache.insert(0, 800, image(), 200);
+        // Replacing page 0 with a smaller image frees the difference.
+        cache.insert(0, 800, image(), 50);
+        cache.insert(1, 800, image(), 100);
+        cache.insert(2, 800, image(), 100);
+        assert!(cache.get(0, 800).is_some());
+        assert!(cache.get(1, 800).is_some());
+        assert!(cache.get(2, 800).is_some());
+    }
+
+    #[test]
+    fn a_single_oversized_page_is_still_cached() {
+        let mut cache = PageCache::with_budget(4, 50);
+        cache.insert(0, 800, image(), 10_000);
         assert!(cache.get(0, 800).is_some());
     }
 }

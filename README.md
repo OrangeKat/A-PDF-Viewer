@@ -60,9 +60,11 @@ bundled `libs\pdfium.dll` is found).
   are app-level annotations (kept in memory, not written into the PDF
   file).
 - **Notes pane**: `Ctrl+N` toggles a markdown editor beside the document.
-  It styles headings, lists, quotes, code fences, `**bold**`, `*italic*` and
-  `` `code` `` as you type, and autosaves to a sidecar file next to the PDF
-  (`thing.pdf.notes.md`), loading it back on open.
+  Drag the divider between the pages and the notes to resize the pane
+  (double-click it to reset). It styles headings, lists, quotes, code
+  fences, `**bold**`, `*italic*` and `` `code` `` as you type, and autosaves
+  to a sidecar file next to the PDF (`thing.pdf.notes.md`), loading it back
+  on open.
 - **Presentation mode**: `F5` opens a second, fullscreen window showing one
   full page at a time, like a slide deck (fit to the screen, never a partial
   scroll). Scrolling, paging or the mouse wheel in either window moves the
@@ -79,6 +81,16 @@ bundled `libs\pdfium.dll` is found).
 
 Tip: `apv --demo file.pdf` seeds sample highlights, notes, the split
 pane and the presentation window so you can see everything at once.
+
+## Memory
+
+Rasterized pages are cached with both a page-count and a 128 MB budget, and
+extracted text glyphs are kept for at most 64 pages. Both caches are bounded,
+so scrolling through a long document does not grow memory without limit; a
+single page larger than the budget is still kept so it can render. The
+graphics stack (gpui plus the platform's GPU backend) accounts for the
+baseline usage. Very large scanned PDFs can still use a lot of memory inside
+pdfium itself, proportional to the file.
 
 ## Project layout
 

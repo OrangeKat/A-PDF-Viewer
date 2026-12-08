@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, Render, ScrollWheelEvent,
-    Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
+    Subscription, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
 
 use crate::{
@@ -36,6 +36,9 @@ pub struct PresentationView {
     focus_handle: FocusHandle,
     /// Last time a wheel gesture stepped a page (debounce).
     last_wheel: Option<Instant>,
+    /// Re-renders this window when the presenter changes. Held (not
+    /// detached) so the observer is cancelled when the window closes.
+    _viewer_observer: Subscription,
 }
 
 impl PresentationView {
@@ -43,12 +46,13 @@ impl PresentationView {
         // Re-render whenever the presenter's state changes (document, page,
         // highlights, notes visibility...). The page lookup happens in
         // `render`, so this only has to invalidate.
-        cx.observe(&viewer, |_, _, cx| cx.notify()).detach();
+        let viewer_observer = cx.observe(&viewer, |_, _, cx| cx.notify());
 
         Self {
             viewer,
             focus_handle: cx.focus_handle(),
             last_wheel: None,
+            _viewer_observer: viewer_observer,
         }
     }
 
