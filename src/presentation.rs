@@ -1,14 +1,18 @@
-//! The presentation window: a second gpui window that shows only the PDF,
-//! fit to its width, tracking whatever page the presenter is on.
+//! The presentation window: a second gpui window that shows only the PDF —
+//! one full page at a time, like a slide deck.
 //!
 //! Open it with `F5` (or the toolbar button) and screen-share *that window*
-//! while you keep the main window — with notes — for yourself. It shares all
-//! state through the viewer entity: pages, zoom-free layout, highlights.
-//! `Esc` closes it; page keys work in either window.
+//! while you keep the main window — with notes — for yourself. It follows
+//! the presenter's page: scrolling or paging in the main window moves the
+//! audience view on page boundaries only, never as a partial scroll. The
+//! mouse wheel and page keys work here too, and drive the main window.
+//! `Esc` closes it.
+
+use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, Render, ScrollHandle,
-    Window, WindowBounds, WindowOptions, actions, div, point, prelude::*, px, size,
+    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, Render, ScrollWheelEvent,
+    Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
 
 use crate::{
@@ -21,42 +25,29 @@ actions!(presentation, [Close]);
 
 pub const KEY_CONTEXT: &str = "Presentation";
 
-/// Margin around pages in the presentation window.
+/// Margin around the page in the presentation window.
 const PRESENTATION_MARGIN_PX: f32 = 24.0;
+/// Wheel events closer together than this count as one gesture.
+const WHEEL_DEBOUNCE: Duration = Duration::from_millis(180);
 
 pub struct PresentationView {
     viewer: Entity<PdfViewer>,
     focus_handle: FocusHandle,
-    scroll: ScrollHandle,
-    /// The presenter's page we are synced to.
-    page: usize,
-    /// Page width of this window's fit-to-width layout, captured at render
-    /// time so the observe callback can use it for offset math.
-    page_width: f32,
+    /// Last time a wheel gesture stepped a page (debounce).
+    last_wheel: Option<Instant>,
 }
 
 impl PresentationView {
     pub fn new(viewer: Entity<PdfViewer>, cx: &mut Context<Self>) -> Self {
-        // Follow the presenter: whenever the viewer changes, re-sync to its
-        // current page. Covers keyboard paging and wheel scrolling (the
-        // viewer notifies on wheel events for exactly this reason).
-        cx.observe(&viewer, |this, viewer, cx| {
-            let page = viewer.read(cx).visible_page();
-            if page != this.page {
-                this.page = page;
-                let top = this.page_top_for(viewer.read(cx), page, this.page_width);
-                this.scroll.set_offset(point(px(0.), px(-top)));
-            }
-            cx.notify();
-        })
-        .detach();
+        // Re-render whenever the presenter's state changes (document, page,
+        // highlights, notes visibility...). The page lookup happens in
+        // `render`, so this only has to invalidate.
+        cx.observe(&viewer, |_, _, cx| cx.notify()).detach();
 
         Self {
             viewer,
             focus_handle: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
-            page: 0,
-            page_width: 800.0,
+            last_wheel: None,
         }
     }
 
@@ -73,14 +64,25 @@ impl PresentationView {
         ]);
     }
 
-    /// Content-space y offset of a page's top edge at this window's width.
-    fn page_top_for(&self, viewer: &PdfViewer, page: usize, width: f32) -> f32 {
-        let Some(doc) = viewer.document() else { return 0.0 };
-        let mut top = 0.0;
-        for info in &doc.pages()[..page] {
-            top += info.height_at_width(width) + crate::viewer::PAGE_GAP_PX;
+    /// Wheel = page step (debounced), never a continuous scroll: the
+    /// audience view behaves like a slide deck.
+    fn on_wheel(&mut self, event: &ScrollWheelEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let delta_y = event.delta.pixel_delta(px(30.)).y;
+        if delta_y == px(0.) {
+            return;
         }
-        top
+        let now = Instant::now();
+        if let Some(last) = self.last_wheel {
+            if now.duration_since(last) < WHEEL_DEBOUNCE {
+                self.last_wheel = Some(now);
+                return;
+            }
+        }
+        self.last_wheel = Some(now);
+
+        // Positive deltas scroll up (towards earlier pages).
+        let step = if delta_y < px(0.) { 1 } else { -1 };
+        self.viewer.update(cx, |viewer, cx| viewer.step_page(step, cx));
     }
 
     fn next_page(&mut self, _: &NextPage, _window: &mut Window, cx: &mut Context<Self>) {
@@ -99,55 +101,40 @@ impl PresentationView {
 impl Render for PresentationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::dark();
-
-        // Fit to this window's width.
         let viewport = window.viewport_size();
-        let width = (viewport.width.to_f64() as f32 - 2.0 * PRESENTATION_MARGIN_PX).max(200.0);
-        self.page_width = width;
 
-        // Building the pages only needs a shared borrow of the viewer: page
-        // rasterization goes through the document's interiorly-mutable cache,
-        // so a second window can render without re-entering this entity.
         let content = {
             let viewer = self.viewer.read(cx);
             match viewer.document() {
                 Some(doc) => {
-                    let count = doc.page_count();
-                    let viewport_height = window.viewport_size().height.to_f64() as f32;
-                    let scrolled = -(self.scroll.offset().y.to_f64() as f32);
-                    let visible =
-                        PdfViewer::visible_page_range(doc.pages(), width, scrolled, viewport_height);
-                    let mut column = div()
-                        .id("presentation-pages")
-                        .track_scroll(&self.scroll)
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
+                    let index = viewer.visible_page().min(doc.page_count().saturating_sub(1));
+                    let info = doc.pages()[index];
+                    // Fit the whole page (like a slide), never cropped.
+                    let aspect = info.width_pt / info.height_pt;
+                    let available_width =
+                        viewport.width.to_f64() as f32 - 2.0 * PRESENTATION_MARGIN_PX;
+                    let available_height =
+                        viewport.height.to_f64() as f32 - 2.0 * PRESENTATION_MARGIN_PX;
+                    let width = (available_height * aspect)
+                        .min(available_width)
+                        .max(100.0);
+
+                    let paint = PagePaint {
+                        highlights: PdfViewer::highlights_for(&viewer.all_highlights(), index),
+                        preview: Vec::new(),
+                        bounds_sink: None, // read-only window: never record bounds
+                        highlighting: false,
+                    };
+                    div()
+                        .size_full()
                         .flex()
-                        .flex_col()
                         .items_center()
-                        .gap_3()
-                        .py_3();
-                    for index in 0..count {
-                        if visible.contains(&index) {
-                            let paint = PagePaint {
-                                highlights: PdfViewer::highlights_for(
-                                    &viewer.all_highlights(),
-                                    index,
-                                ),
-                                preview: None,
-                                bounds_sink: None, // read-only window: never record bounds
-                                highlighting: false,
-                            };
-                            column = column.child(page::page(doc, index, width, &paint, &theme));
-                        } else {
-                            column = column.child(page::placeholder(doc, index, width, &theme));
-                        }
-                    }
-                    column.into_any_element()
+                        .justify_center()
+                        .child(page::page(doc, index, width, &paint, &theme))
+                        .into_any_element()
                 }
                 None => div()
-                    .flex_1()
+                    .size_full()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -169,6 +156,7 @@ impl Render for PresentationView {
             .on_action(cx.listener(Self::next_page))
             .on_action(cx.listener(Self::previous_page))
             .on_action(cx.listener(Self::close))
+            .on_scroll_wheel(cx.listener(Self::on_wheel))
             .child(content)
     }
 }

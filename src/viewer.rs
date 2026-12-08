@@ -9,8 +9,8 @@
 use std::{cell::RefCell, collections::HashMap, path::{Path, PathBuf}, rc::Rc};
 
 use gpui::{
-    App, AsyncApp, Context, Entity, FocusHandle, Focusable, KeyBinding, MouseDownEvent,
-    MouseMoveEvent, PathPromptOptions, Pixels, Point, Rgba, Render, ScrollHandle,
+    App, AsyncApp, Context, Entity, FocusHandle, Focusable, KeyBinding, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, Rgba, Render, ScrollHandle,
     ScrollWheelEvent, WeakEntity, Window, WindowHandle, actions, div, point, prelude::*, px,
 };
 
@@ -18,7 +18,7 @@ use crate::{
     highlight::HighlightRect,
     notes::NotesEditor,
     page::{self, PageBoundsMap, PagePaint},
-    pdf::{document::PageInfo, Document},
+    pdf::{document::{CharBox, PageInfo}, Document},
     presentation::{self, PresentationView},
     theme::{self, Theme},
     toolbar, update,
@@ -70,6 +70,18 @@ const MIN_SCROLL_STEP_PX: f32 = 120.0;
 /// Highlights smaller than this fraction of the page are treated as
 /// accidental clicks.
 const MIN_HIGHLIGHT_AREA: f32 = 0.001;
+/// A drag endpoint further than this (page fractions) from any glyph falls
+/// back from text selection to a free rectangle.
+const TEXT_SNAP_RADIUS: f32 = 0.03;
+
+/// Custom scrollbar geometry.
+const SCROLLBAR_TRACK_WIDTH: f32 = 10.0;
+const SCROLLBAR_THUMB_WIDTH: f32 = 6.0;
+const MIN_SCROLLBAR_THUMB_HEIGHT: f32 = 24.0;
+
+/// The system titlebar is replaced by a themed one on platforms where gpui
+/// supports transparent titlebars; elsewhere the window manager draws it.
+pub(crate) const CUSTOM_TITLEBAR: bool = cfg!(any(windows, target_os = "macos"));
 
 const MIN_ZOOM: f32 = 0.2;
 const MAX_ZOOM: f32 = 8.0;
@@ -92,6 +104,13 @@ struct DragState {
     current: (f32, f32),
 }
 
+/// A scrollbar-thumb drag in progress.
+#[derive(Clone, Copy)]
+struct ScrollbarDrag {
+    start_y: f32,
+    start_scrolled: f32,
+}
+
 /// The root view. Owns everything the user interacts with.
 pub struct PdfViewer {
     focus_handle: FocusHandle,
@@ -112,10 +131,12 @@ pub struct PdfViewer {
     notes: Entity<NotesEditor>,
     notes_open: bool,
     presentation: Option<WindowHandle<PresentationView>>,
-    /// Set by the `--demo` flag: seeds sample content for screenshots.
-    demo: bool,
     /// Status line for the self-updater (shown in the toolbar).
     update_status: Option<String>,
+    /// Scrollbar thumb drag in progress.
+    scrollbar_drag: Option<ScrollbarDrag>,
+    /// Next annotation group id (quads from one drag share it).
+    next_group: u32,
 }
 
 impl PdfViewer {
@@ -138,8 +159,9 @@ impl PdfViewer {
             notes,
             notes_open: false,
             presentation: None,
-            demo: false,
             update_status: None,
+            scrollbar_drag: None,
+            next_group: 1,
         }
     }
 
@@ -199,14 +221,32 @@ impl PdfViewer {
         self.pages_handle.clone()
     }
 
-    /// Seeds demo content (highlights + notes + split pane). Used by the
-    /// `--demo` startup flag.
+    /// Seeds demo content (text highlights + notes + split pane). Used by
+    /// the `--demo` startup flag.
     pub fn enable_demo(&mut self, cx: &mut Context<Self>) {
-        self.demo = true;
         self.notes_open = true;
         self.notes.update(cx, |notes, cx| notes.load_demo(cx));
-        if self.document.is_some() {
-            self.highlights = demo_highlights();
+        if let Some(doc) = self.document.as_ref() {
+            // A text-snapped highlight, through the same code path a mouse
+            // drag uses: find the title line from the extracted glyphs and
+            // drag across it.
+            let mut highlights = Vec::new();
+            if let Some((start, end)) = demo_text_drag(doc, 0) {
+                highlights.extend(drag_quads(
+                    doc,
+                    0,
+                    start,
+                    end,
+                    theme::highlight_colors()[0],
+                    1,
+                ));
+            }
+            highlights.push(
+                HighlightRect::new(1, 0.30, 0.50, 0.80, 0.62, theme::highlight_colors()[3])
+                    .with_group(2),
+            );
+            self.highlights = highlights;
+            self.next_group = 3;
         }
         cx.notify();
     }
@@ -227,11 +267,7 @@ impl PdfViewer {
         let notes_path = notes_sidecar(document.path());
         self.notes
             .update(cx, |notes, cx| notes.set_file(notes_path, cx));
-        if self.demo {
-            self.highlights = demo_highlights();
-        } else {
-            self.highlights.clear();
-        }
+        self.highlights.clear();
         self.document = Some(document);
         self.error = None;
         self.zoom = 1.0;
@@ -441,18 +477,19 @@ impl PdfViewer {
         let Some(drag) = self.drag.take() else {
             return;
         };
-        let highlight = HighlightRect::new(
-            drag.page,
-            drag.start.0,
-            drag.start.1,
-            drag.current.0,
-            drag.current.1,
-            self.highlight_color,
-        );
-        if highlight.area() >= MIN_HIGHLIGHT_AREA {
-            // TODO: undo stack (ctrl-z) and persistence alongside the
-            // notes sidecar; see the README roadmap.
-            self.highlights.push(highlight);
+        let group = self.next_group;
+        self.next_group = self.next_group.wrapping_add(1);
+        if let Some(doc) = self.document.as_ref() {
+            // TODO: undo stack (ctrl-z) and persistence alongside the notes
+            // sidecar; see the README roadmap.
+            self.highlights.extend(drag_quads(
+                doc,
+                drag.page,
+                drag.start,
+                drag.current,
+                self.highlight_color,
+                group,
+            ));
         }
         cx.notify();
     }
@@ -472,7 +509,13 @@ impl PdfViewer {
             .iter()
             .rposition(|h| h.page == index && h.contains(x, y, 0.01))
         {
-            self.highlights.remove(position);
+            let group = self.highlights[position].group;
+            if group != 0 {
+                // One drag = one annotation: erase all of its quads.
+                self.highlights.retain(|h| h.group != group);
+            } else {
+                self.highlights.remove(position);
+            }
             cx.notify();
         }
     }
@@ -486,6 +529,156 @@ impl PdfViewer {
         cx: &mut Context<Self>,
     ) {
         cx.notify();
+    }
+
+    // -- Scrollbar -----------------------------------------------------------
+
+    /// The custom scrollbar (track + thumb), positioned from the scroll
+    /// handle's state. `None` when the document fits without scrolling.
+    fn scrollbar_thumb(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let max = self.scroll.max_offset().height;
+        let viewport = self.scroll.bounds().size.height;
+        if max <= px(0.) || viewport <= px(0.) {
+            return None;
+        }
+
+        let content = (viewport + max).to_f64() as f32;
+        let viewport_px = viewport.to_f64() as f32;
+        let scrolled = (-self.scroll.offset().y).to_f64() as f32;
+
+        let thumb_height = (viewport_px * viewport_px / content)
+            .max(MIN_SCROLLBAR_THUMB_HEIGHT)
+            .min(viewport_px);
+        let thumb_top = (scrolled * viewport_px / content)
+            .max(0.0)
+            .min(viewport_px - thumb_height);
+
+        let overlay = div()
+            .absolute()
+            .right(px(1.))
+            .top_0()
+            .bottom_0()
+            .w(px(SCROLLBAR_TRACK_WIDTH))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::scrollbar_drag_start))
+            .on_mouse_move(cx.listener(Self::scrollbar_drag_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::scrollbar_drag_end))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::scrollbar_drag_end))
+            .child(
+                div()
+                    .absolute()
+                    .left(px((SCROLLBAR_TRACK_WIDTH - SCROLLBAR_THUMB_WIDTH) / 2.0))
+                    .w(px(SCROLLBAR_THUMB_WIDTH))
+                    .top(px(thumb_top))
+                    .h(px(thumb_height))
+                    .rounded_full()
+                    .bg(theme::translucent(theme.text, 0.22))
+                    .hover(|this| this.bg(theme::translucent(theme.text, 0.42))),
+            );
+        Some(overlay.into_any_element())
+    }
+
+    fn scrollbar_drag_start(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        self.scrollbar_drag = Some(ScrollbarDrag {
+            start_y: event.position.y.to_f64() as f32,
+            start_scrolled: (-self.scroll.offset().y).to_f64() as f32,
+        });
+    }
+
+    fn scrollbar_drag_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.scrollbar_drag else {
+            return;
+        };
+        let max = self.scroll.max_offset().height;
+        let viewport = self.scroll.bounds().size.height;
+        if max <= px(0.) || viewport <= px(0.) {
+            return;
+        }
+        let content = (viewport + max).to_f64() as f32;
+        let track = viewport.to_f64() as f32;
+        let dy = event.position.y.to_f64() as f32 - drag.start_y;
+        let scrolled =
+            (drag.start_scrolled + dy / track * content).clamp(0.0, max.to_f64() as f32);
+        self.scroll.set_offset(point(px(0.), px(-scrolled)));
+        cx.notify();
+    }
+
+    fn scrollbar_drag_end(
+        &mut self,
+        _: &MouseUpEvent,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        self.scrollbar_drag = None;
+    }
+
+    // -- Custom titlebar (Windows/macOS) ---------------------------------------
+
+    /// A themed stand-in for the system titlebar: drag to move, double-click
+    /// to maximize, and window controls on the right.
+    fn titlebar(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .h(px(32.))
+            .flex_none()
+            .bg(theme.surface)
+            .border_b_1()
+            .border_color(theme.border)
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::titlebar_drag))
+            .child(
+                div()
+                    .pl(px(4.))
+                    .text_color(theme.text_muted)
+                    .child(format!("APV — a pdf viewer   v{}", update::current_version())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .h_full()
+                    .child(window_button(theme, "—", false, cx, Self::window_minimize))
+                    .child(window_button(theme, "□", false, cx, Self::window_zoom))
+                    .child(window_button(theme, "✕", true, cx, Self::window_close)),
+            )
+            .into_any_element()
+    }
+
+    fn titlebar_drag(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        if event.click_count >= 2 {
+            window.zoom_window();
+        } else {
+            window.start_window_move();
+        }
+    }
+
+    fn window_minimize(&mut self, _: &MouseUpEvent, window: &mut Window, _cx: &mut Context<Self>) {
+        window.minimize_window();
+    }
+
+    fn window_zoom(&mut self, _: &MouseUpEvent, window: &mut Window, _cx: &mut Context<Self>) {
+        window.zoom_window();
+    }
+
+    fn window_close(&mut self, _: &MouseUpEvent, window: &mut Window, _cx: &mut Context<Self>) {
+        window.remove_window();
     }
 
     // -- Actions -------------------------------------------------------------
@@ -732,14 +925,128 @@ fn notes_sidecar(pdf: &Path) -> PathBuf {
     pdf.with_file_name(name)
 }
 
-/// Sample highlights for the `--demo` flag.
-fn demo_highlights() -> Vec<HighlightRect> {
-    let colors = theme::highlight_colors();
-    vec![
-        HighlightRect::new(0, 0.08, 0.06, 0.92, 0.17, colors[0]),
-        HighlightRect::new(0, 0.08, 0.22, 0.55, 0.30, colors[1]),
-        HighlightRect::new(1, 0.30, 0.50, 0.80, 0.62, colors[3]),
-    ]
+/// Highlight quads for one drag, Firefox-style: when the drag touches text,
+/// the selection snaps to the glyphs between the two endpoints (merged into
+/// one quad per text line); otherwise it falls back to a free rectangle —
+/// which also keeps scanned-image pages highlightable.
+fn drag_quads(
+    doc: &Document,
+    index: usize,
+    start: (f32, f32),
+    current: (f32, f32),
+    color: Rgba,
+    group: u32,
+) -> Vec<HighlightRect> {
+    if let Some(lines) = text_selection_quads(doc, index, start, current) {
+        if !lines.is_empty() {
+            return lines
+                .into_iter()
+                .map(|(x0, y0, x1, y1)| {
+                    HighlightRect::new(index, x0, y0, x1, y1, color).with_group(group)
+                })
+                .collect();
+        }
+    }
+
+    let rect = HighlightRect::new(index, start.0, start.1, current.0, current.1, color)
+        .with_group(group);
+    if rect.area() >= MIN_HIGHLIGHT_AREA {
+        vec![rect]
+    } else {
+        Vec::new()
+    }
+}
+
+/// The text selected between two drag endpoints, as per-line quads in page
+/// fractions. `None` when the page has no text layer or neither endpoint is
+/// near any glyph.
+fn text_selection_quads(
+    doc: &Document,
+    index: usize,
+    start: (f32, f32),
+    current: (f32, f32),
+) -> Option<Vec<(f32, f32, f32, f32)>> {
+    let glyphs = doc.page_char_boxes(index);
+    if glyphs.is_empty() {
+        return None;
+    }
+
+    let nearest = |point: (f32, f32)| -> (usize, f32) {
+        glyphs
+            .iter()
+            .enumerate()
+            .map(|(i, glyph)| (i, box_distance(point, glyph)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap_or((0, f32::MAX))
+    };
+
+    let (first, first_distance) = nearest(start);
+    let (last, last_distance) = nearest(current);
+    if first_distance > TEXT_SNAP_RADIUS && last_distance > TEXT_SNAP_RADIUS {
+        return None;
+    }
+
+    // Glyphs are in reading order, so the selection is the index range
+    // between the endpoints — the way Firefox's viewer selects.
+    let (from, to) = (first.min(last), first.max(last));
+    let mut lines: Vec<(f32, f32, f32, f32)> = Vec::new();
+    for glyph in &glyphs[from..=to] {
+        if let Some(line) = lines.last_mut() {
+            let overlap = line.3.min(glyph.y1) - line.1.max(glyph.y0);
+            let min_height = (line.3 - line.1).min(glyph.y1 - glyph.y0);
+            if overlap > min_height * 0.5 && glyph.x0 >= line.0 - 0.05 {
+                line.0 = line.0.min(glyph.x0);
+                line.1 = line.1.min(glyph.y0);
+                line.2 = line.2.max(glyph.x1);
+                line.3 = line.3.max(glyph.y1);
+                continue;
+            }
+        }
+        lines.push((glyph.x0, glyph.y0, glyph.x1, glyph.y1));
+    }
+
+    // A little marker-pen bleed around each line.
+    Some(
+        lines
+            .into_iter()
+            .map(|(x0, y0, x1, y1)| {
+                (x0 - 0.004, y0 + 0.002, x1 + 0.004, (y1 - 0.002).max(y0 + 0.002))
+            })
+            .collect(),
+    )
+}
+
+/// Distance from a point to a glyph box, in page fractions.
+fn box_distance(point: (f32, f32), glyph: &CharBox) -> f32 {
+    let dx = (glyph.x0 - point.0).max(0.0).max(point.0 - glyph.x1);
+    let dy = (glyph.y0 - point.1).max(0.0).max(point.1 - glyph.y1);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Drag endpoints across the most prominent (tallest) text line of a page,
+/// used to seed a demo highlight on any document with a text layer.
+fn demo_text_drag(doc: &Document, index: usize) -> Option<((f32, f32), (f32, f32))> {
+    let glyphs = doc.page_char_boxes(index);
+    let height = |glyph: &CharBox| glyph.y1 - glyph.y0;
+    let title = glyphs.iter().max_by(|a, b| height(a).total_cmp(&height(b)))?;
+
+    let line: Vec<&CharBox> = glyphs
+        .iter()
+        .filter(|glyph| {
+            let overlap = glyph.y1.min(title.y1) - glyph.y0.max(title.y0);
+            overlap > height(title) * 0.5
+        })
+        .collect();
+    let first = line.iter().min_by(|a, b| a.x0.total_cmp(&b.x0))?;
+    let last = line.iter().max_by(|a, b| a.x1.total_cmp(&b.x1))?;
+
+    let center = |glyph: &CharBox| {
+        (
+            (glyph.x0 + glyph.x1) / 2.0,
+            (glyph.y0 + glyph.y1) / 2.0,
+        )
+    };
+    Some((center(first), center(last)))
 }
 
 impl Render for PdfViewer {
@@ -773,6 +1080,9 @@ impl Render for PdfViewer {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    // gpui doesn't paint scrollbars; this reserves no space
+                    // for its (invisible) one — a custom thumb is drawn below.
+                    .scrollbar_width(px(0.))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -793,16 +1103,20 @@ impl Render for PdfViewer {
                     let in_window = visible.contains(&index);
                     let paint = if in_window {
                         let highlights = Self::highlights_for(&self.highlights, index);
-                        let preview = self.drag.filter(|drag| drag.page == index).map(|drag| {
-                            HighlightRect::new(
-                                index,
-                                drag.start.0,
-                                drag.start.1,
-                                drag.current.0,
-                                drag.current.1,
-                                self.highlight_color,
-                            )
-                        });
+                        let preview = self
+                            .drag
+                            .filter(|drag| drag.page == index)
+                            .map(|drag| {
+                                drag_quads(
+                                    doc,
+                                    index,
+                                    drag.start,
+                                    drag.current,
+                                    self.highlight_color,
+                                    0,
+                                )
+                            })
+                            .unwrap_or_default();
                         Some(PagePaint {
                             highlights,
                             preview,
@@ -819,7 +1133,20 @@ impl Render for PdfViewer {
                         None => page::placeholder(doc, index, page_width, &theme),
                     });
                 }
-                pages.into_any_element()
+
+                // The page pane: the scroll container plus the scrollbar
+                // overlay drawn on top of it.
+                let mut pane = div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(pages);
+                if let Some(thumb) = self.scrollbar_thumb(&theme, cx) {
+                    pane = pane.child(thumb);
+                }
+                pane.into_any_element()
             }
             None => empty_state(&theme).into_any_element(),
         };
@@ -835,7 +1162,7 @@ impl Render for PdfViewer {
             body = body.child(notes_pane(&theme, &self.notes));
         }
 
-        div()
+        let mut root = div()
             .id("apv")
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
@@ -860,23 +1187,26 @@ impl Render for PdfViewer {
             .on_action(cx.listener(Self::toggle_notes))
             .on_action(cx.listener(Self::save_notes))
             .on_action(cx.listener(Self::present))
-            .on_action(cx.listener(Self::check_for_updates))
-            .child(toolbar::render(
-                &theme,
-                &toolbar::ToolbarState {
-                    title: &title,
-                    page: page_indicator,
-                    zoom: self.zoom,
-                    error: self.error.as_deref(),
-                    tool: self.tool,
-                    highlight_color: self.highlight_color,
-                    notes_open: self.notes_open,
-                    version: update::current_version(),
-                    update_status: self.update_status.as_deref(),
-                },
-                cx,
-            ))
-            .child(body)
+            .on_action(cx.listener(Self::check_for_updates));
+        if CUSTOM_TITLEBAR {
+            root = root.child(self.titlebar(&theme, cx));
+        }
+        root.child(toolbar::render(
+            &theme,
+            &toolbar::ToolbarState {
+                title: &title,
+                page: page_indicator,
+                zoom: self.zoom,
+                error: self.error.as_deref(),
+                tool: self.tool,
+                highlight_color: self.highlight_color,
+                notes_open: self.notes_open,
+                version: update::current_version(),
+                update_status: self.update_status.as_deref(),
+            },
+            cx,
+        ))
+        .child(body)
     }
 }
 
@@ -884,6 +1214,34 @@ impl Focusable for PdfViewer {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
+}
+
+/// A titlebar window control (minimize / maximize / close).
+fn window_button(
+    theme: &Theme,
+    label: &'static str,
+    close: bool,
+    cx: &mut Context<PdfViewer>,
+    on_click: impl Fn(&mut PdfViewer, &MouseUpEvent, &mut Window, &mut Context<PdfViewer>) + 'static,
+) -> gpui::AnyElement {
+    let listener = cx.listener(on_click);
+    let hover_bg = if close {
+        theme::translucent(theme.error, 1.0)
+    } else {
+        theme::translucent(theme.text, 0.08)
+    };
+    div()
+        .flex_none()
+        .w(px(36.))
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(theme.text_muted)
+        .hover(move |this| this.bg(hover_bg).text_color(theme.text))
+        .on_mouse_up(MouseButton::Left, listener)
+        .child(label)
+        .into_any_element()
 }
 
 /// The markdown notes pane.

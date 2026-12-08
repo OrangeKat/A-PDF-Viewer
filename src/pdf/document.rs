@@ -11,6 +11,17 @@ use super::{
     render::{self, PageCache},
 };
 
+/// A single text glyph's box on a page, in page fractions (0..=1, origin at
+/// the top-left — the same space highlights use). Empty for pages without a
+/// text layer (scanned documents).
+#[derive(Clone, Copy, Debug)]
+pub struct CharBox {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
 /// Geometry of one page, in PDF points (1 pt = 1/72").
 ///
 /// Captured once at open time so layout never has to round-trip through
@@ -47,6 +58,7 @@ pub struct Document {
     path: PathBuf,
     pages: Vec<PageInfo>,
     cache: RefCell<PageCache>,
+    chars: RefCell<std::collections::HashMap<usize, Arc<Vec<CharBox>>>>,
 }
 
 impl Document {
@@ -72,6 +84,7 @@ impl Document {
             path: path.to_path_buf(),
             pages,
             cache: RefCell::new(PageCache::default()),
+            chars: RefCell::new(std::collections::HashMap::new()),
         })
     }
 
@@ -112,5 +125,61 @@ impl Document {
         let image = render::page_to_image(&self.pdf, index, width_px)?;
         self.cache.borrow_mut().insert(index, width_px, image.clone());
         Ok(image)
+    }
+
+    /// The text glyph boxes of a page, extracted once and cached. Used by
+    /// the text highlighter to snap selections to actual text (the way
+    /// Firefox's PDF viewer does). Empty when the page has no text layer.
+    pub fn page_char_boxes(&self, index: usize) -> Arc<Vec<CharBox>> {
+        if let Some(hit) = self.chars.borrow().get(&index) {
+            return hit.clone();
+        }
+        let boxes = self.extract_char_boxes(index).unwrap_or_default();
+        let arc = Arc::new(boxes);
+        self.chars.borrow_mut().insert(index, arc.clone());
+        arc
+    }
+
+    fn extract_char_boxes(&self, index: usize) -> Result<Vec<CharBox>> {
+        let Some(info) = self.pages.get(index) else {
+            return Ok(Vec::new());
+        };
+        if info.width_pt <= 0.0 || info.height_pt <= 0.0 {
+            return Ok(Vec::new());
+        }
+
+        let page = self.pdf.pages().get(index as i32)?;
+        let text = page.text()?;
+        let chars = text.chars();
+
+        let mut boxes = Vec::new();
+        for char_index in 0..chars.len() {
+            let Ok(glyph) = chars.get(char_index) else {
+                continue;
+            };
+            if glyph.unicode_char().is_none_or(|c| c.is_whitespace()) {
+                continue;
+            }
+            let Ok(bounds) = glyph.loose_bounds() else {
+                continue;
+            };
+            // PdfRect has no position accessors; go through its quad points.
+            let quad = PdfQuadPoints::from_rect(&bounds);
+            let x0 = quad.left().value / info.width_pt;
+            let x1 = quad.right().value / info.width_pt;
+            // PDF space is y-up; our fractions are y-down (top-left origin).
+            let y0 = 1.0 - quad.top().value / info.height_pt;
+            let y1 = 1.0 - quad.bottom().value / info.height_pt;
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            boxes.push(CharBox {
+                x0: x0.clamp(0.0, 1.0),
+                y0: y0.clamp(0.0, 1.0),
+                x1: x1.clamp(0.0, 1.0),
+                y1: y1.clamp(0.0, 1.0),
+            });
+        }
+        Ok(boxes)
     }
 }

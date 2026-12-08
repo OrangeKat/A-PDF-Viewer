@@ -43,18 +43,25 @@ bundled `libs\pdfium.dll` is found).
 
 ## Features
 
-- **Highlighter** — press `h` (or click the toolbar), drag over a page to lay
-  down a translucent highlight; pick colors from the swatches; right-click a
-  highlight to erase it; `Esc` returns to the select tool. Highlights are
-  app-level annotations (kept in memory, not written into the PDF file).
+- **Highlighter** — press `h` (or click the toolbar) and drag over text: the
+  selection snaps to the glyphs between the drag endpoints and merges into
+  one translucent quad per line, the way Firefox's PDF viewer highlights
+  (dragging over non-text — e.g. a scanned page — falls back to a free
+  rectangle). Quads from one drag erase together on right-click; `Esc`
+  returns to the select tool. Highlights are app-level annotations (kept in
+  memory, not written into the PDF file).
 - **Notes pane** — `Ctrl+N` toggles a markdown editor beside the document.
   It styles headings, lists, quotes, code fences, `**bold**`, `*italic*` and
   `` `code` `` as you type, and autosaves to a sidecar file next to the PDF
   (`thing.pdf.notes.md`), loading it back on open.
-- **Presentation mode** — `F5` opens a second window showing only the PDF,
-  fit to that window's width, tracking the page you're on. Screen-share
-  *that window* in your meeting app while you keep the main window — notes
-  included — for yourself. Page keys work in either window; `Esc` closes it.
+- **Presentation mode** — `F5` opens a second window showing one full page
+  at a time, like a slide deck (fit to the window, never a partial scroll).
+  Scrolling, paging or the mouse wheel in either window moves the audience
+  view page by page. Screen-share *that window* in your meeting app while
+  you keep the main window — notes included — for yourself. `Esc` closes it.
+- **Themed chrome** — on Windows/macOS the titlebar is app-drawn and blends
+  with the theme (drag, double-click to maximize, window controls), and the
+  page view uses a slim custom scrollbar.
 
 Tip: `apv --demo file.pdf` seeds sample highlights, notes, the split
 pane and the presentation window so you can see everything at once.
@@ -260,6 +267,11 @@ A few decisions worth knowing before you dig in:
 - **Mouse coordinates land in page fractions.** Each page's on-screen bounds
   are recorded by its overlay canvas every frame; clicks are localized
   against those bounds, so highlights survive zoom and resize.
+- **Text highlighting runs on cached glyph boxes.** Each page's character
+  boxes are extracted once from pdfium's text layer into page fractions;
+  drag endpoints find the nearest glyphs, and the reading-order range
+  between them merges into one quad per text line. Pages without a text
+  layer fall back to free rectangles.
 - **Self-updates relaunch the staged path, not `current_exe()`.** On Linux
   `/proc/self/exe` follows the renamed inode and would relaunch the parked
   `.old` binary (Windows' `GetModuleFileName` snapshots the path at load,

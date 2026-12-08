@@ -22,8 +22,8 @@ pub type PageBoundsMap = Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>;
 pub struct PagePaint {
     /// Committed highlights for this page.
     pub highlights: Vec<HighlightRect>,
-    /// The in-progress drag quad, if a highlight is being drawn on this page.
-    pub preview: Option<HighlightRect>,
+    /// The in-progress drag preview (text-snapped quads, or one free rect).
+    pub preview: Vec<HighlightRect>,
     /// Where to record this page's bounds (interactive windows only).
     pub bounds_sink: Option<PageBoundsMap>,
     /// Whether the highlighter tool is active (drives the cursor).
@@ -131,7 +131,12 @@ fn render_page(
             }
 
             element
-                .child(canvas_overlay(index, &paint.highlights, paint.preview, paint.bounds_sink.clone()))
+                .child(canvas_overlay(
+                    index,
+                    &paint.highlights,
+                    &paint.preview,
+                    paint.bounds_sink.clone(),
+                ))
                 .into_any_element()
         }
         Err(error) => failed(index, error.to_string(), width_px, height_px, theme),
@@ -143,13 +148,11 @@ fn render_page(
 fn canvas_overlay(
     index: usize,
     quads: &[HighlightRect],
-    preview: Option<HighlightRect>,
+    preview: &[HighlightRect],
     bounds_sink: Option<PageBoundsMap>,
 ) -> impl IntoElement {
     let mut all: Vec<HighlightRect> = quads.to_vec();
-    if let Some(preview) = preview {
-        all.push(preview);
-    }
+    all.extend_from_slice(preview);
 
     canvas(
         move |bounds, _window, _cx| bounds,

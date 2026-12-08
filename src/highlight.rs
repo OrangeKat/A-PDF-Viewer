@@ -18,6 +18,9 @@ pub struct HighlightRect {
     pub x1: f32,
     pub y1: f32,
     pub color: Rgba,
+    /// All quads laid down by one drag share a group; right-click erases the
+    /// whole group. Zero means "standalone" (erased individually).
+    pub group: u32,
 }
 
 impl HighlightRect {
@@ -31,7 +34,14 @@ impl HighlightRect {
             x1: x0.max(x1),
             y1: y0.max(y1),
             color,
+            group: 0,
         }
+    }
+
+    /// Tags this quad as part of a multi-quad annotation (one drag).
+    pub fn with_group(mut self, group: u32) -> Self {
+        self.group = group;
+        self
     }
 
     /// True if the page-fraction point `(x, y)` is inside (or near) this

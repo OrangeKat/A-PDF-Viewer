@@ -72,6 +72,9 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
                 title: Some(format!("APV v{}", update::current_version()).into()),
+                // Windows/macOS: the app draws its own themed titlebar
+                // (see `viewer::CUSTOM_TITLEBAR`).
+                appears_transparent: viewer::CUSTOM_TITLEBAR,
                 ..Default::default()
             }),
             window_min_size: Some(size(px(700.), px(420.))),
