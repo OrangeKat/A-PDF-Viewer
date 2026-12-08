@@ -63,10 +63,10 @@ bundled `libs\pdfium.dll` is found).
 - **Notes pane**: `Ctrl+N` toggles a markdown editor beside the document.
   Drag the divider between the pages and the notes to resize the pane
   (double-click it to reset). The **Preview / Edit** switch in the pane
-  header renders the markdown with headings, lists, quotes, code and
-  wrapped text; Edit shows the exact source and styles it live. Notes
-  autosave to a sidecar file next to the PDF (`thing.pdf.notes.md`),
-  loading back on open.
+  header renders the markdown with headings, lists, quotes and code; Edit
+  shows the exact source and styles it live. **Both modes wrap at the pane
+  edge** instead of running off the window. Notes autosave to a sidecar
+  file next to the PDF (`thing.pdf.notes.md`), loading back on open.
 - **Presentation mode**: `F5` opens a second, fullscreen window showing one
   full page at a time, like a slide deck (fit to the screen, never a partial
   scroll). Scrolling, paging or the mouse wheel in either window moves the
@@ -354,6 +354,7 @@ notes editor; modifier keys work everywhere.
 | `g` / `Home`                   | First page                      |
 | `Shift+G` / `End`              | Last page                       |
 | `Ctrl+=` / `Ctrl+-`            | Zoom in / out                   |
+| `Ctrl+wheel`                   | Zoom in / out                   |
 | `Ctrl+0`                       | Reset zoom                      |
 | `h`                            | Toggle the highlighter          |
 | *drag on page* / *right-click* | lay down / erase a highlight    |

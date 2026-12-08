@@ -109,6 +109,19 @@ pub(crate) const CUSTOM_TITLEBAR: bool = cfg!(any(windows, target_os = "macos"))
 const MIN_ZOOM: f32 = 0.2;
 const MAX_ZOOM: f32 = 8.0;
 const ZOOM_STEP: f32 = 1.25;
+/// Scale applied per 120 logical pixels of Ctrl+wheel movement (about one
+/// wheel notch).
+const WHEEL_ZOOM_PER_NOTCH: f32 = 1.15;
+
+/// Converts a Ctrl+wheel delta into a zoom multiplier. Positive deltas
+/// (wheel up) zoom in; small trackpad deltas zoom gently.
+fn wheel_zoom_factor(delta_px: f32) -> f32 {
+    if delta_px == 0.0 {
+        return 1.0;
+    }
+    let notches = (delta_px / 120.0).clamp(-3.0, 3.0);
+    WHEEL_ZOOM_PER_NOTCH.powf(notches)
+}
 
 /// The active mouse tool.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -873,14 +886,25 @@ impl PdfViewer {
         cx.notify();
     }
 
-    /// Passive wheel observer: lets the presentation window follow the
-    /// presenter's free scrolling.
+    /// Wheel over the pages: Ctrl+wheel (Cmd on macOS) zooms; a plain wheel
+    /// is left to the scroll container. Any scroll the container applied is
+    /// superseded by `set_zoom`, which re-anchors the viewport.
     fn on_pages_scrolled(
         &mut self,
-        _: &ScrollWheelEvent,
+        event: &ScrollWheelEvent,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.modifiers.secondary() {
+            let delta = event.delta.pixel_delta(px(40.)).y.to_f64() as f32;
+            let factor = wheel_zoom_factor(delta);
+            if factor != 1.0 {
+                self.set_zoom(self.zoom * factor);
+                cx.notify();
+            }
+            return;
+        }
+        // Presentation windows observe this to follow free scrolling.
         cx.notify();
     }
 
@@ -1928,6 +1952,22 @@ mod tests {
         // Disjoint: keep both.
         let disjoint = HighlightRect::new(0, 0.60, 0.60, 0.80, 0.64, color);
         assert!(!quads_overlap_significantly(&base, &disjoint));
+    }
+
+    #[test]
+    fn ctrl_wheel_zoom_is_proportional_and_directional() {
+        assert_eq!(wheel_zoom_factor(0.0), 1.0);
+        assert!((wheel_zoom_factor(120.0) - WHEEL_ZOOM_PER_NOTCH).abs() < 1e-6);
+        assert!(wheel_zoom_factor(-120.0) < 1.0);
+        assert!(
+            (wheel_zoom_factor(120.0) * wheel_zoom_factor(-120.0) - 1.0).abs() < 1e-6,
+            "opposite directions are reciprocal"
+        );
+        assert_eq!(
+            wheel_zoom_factor(10_000.0),
+            wheel_zoom_factor(360.0),
+            "very fast wheels are clamped to three notches"
+        );
     }
 
     #[test]

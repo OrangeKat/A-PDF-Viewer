@@ -2,8 +2,9 @@
 //!
 //! A compact multi-line text editor built directly on gpui primitives
 //! (modeled on the framework's `input` example): one custom element shapes
-//! each line with markdown styling, and an [`EntityInputHandler`] wires
-//! typed characters from the platform into the buffer.
+//! each logical line with markdown styling and soft-wraps it to the pane
+//! width, and an [`EntityInputHandler`] wires typed characters from the
+//! platform into the buffer.
 //!
 //! The buffer is displayed byte-for-byte - markdown markers are faded rather
 //! than hidden - so cursor arithmetic stays exact. Notes autosave to a
@@ -14,12 +15,12 @@ use std::{ops::Range, path::PathBuf, time::Duration};
 use unicode_segmentation::UnicodeSegmentation;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Element, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, Focusable, Font, FontStyle, FontWeight, GlobalElementId, IntoElement,
-    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, Render, ScrollHandle, SharedString, ShapedLine, Style, StyledText, TextRun,
-    UTF16Selection, WeakEntity, Window, actions, div, fill, point, prelude::*, px, relative,
-    size,
+    AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, ElementInputHandler,
+    Entity, EntityInputHandler, Focusable, Font, FontStyle, FontWeight, GlobalElementId,
+    IntoElement, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PaintQuad, Pixels, Point, Render, ScrollHandle, SharedString, Style, StyledText, TextAlign,
+    TextRun, UTF16Selection, WeakEntity, Window, WrappedLine, actions, div, fill, point,
+    prelude::*, px, size,
 };
 
 use crate::{markdown, theme, theme::Theme, viewer::PdfViewer};
@@ -71,8 +72,11 @@ pub struct NotesEditor {
     /// Show the rendered markdown instead of the source editor.
     preview: bool,
     // Layout stashed by the element's last paint, used for mouse mapping.
-    last_lines: Vec<Option<ShapedLine>>,
+    last_lines: Vec<Option<WrappedLine>>,
+    /// Total height of each logical line, including its wrapped rows.
     last_line_heights: Vec<Pixels>,
+    /// Height of one visual row for each logical line.
+    last_row_heights: Vec<Pixels>,
     last_bounds: Option<Bounds<Pixels>>,
 }
 
@@ -91,6 +95,7 @@ impl NotesEditor {
             preview: false,
             last_lines: Vec::new(),
             last_line_heights: Vec::new(),
+            last_row_heights: Vec::new(),
             last_bounds: None,
         }
     }
@@ -321,14 +326,27 @@ impl NotesEditor {
         let local = bounds.localize(position)?;
         let mut y = px(0.);
         let last = self.last_lines.len().saturating_sub(1);
-        for (ix, row) in self.last_line_heights.iter().enumerate() {
-            if local.y <= y + *row || ix == last {
-                let line = self.last_lines.get(ix)?.as_ref()?;
-                let limit = line.text.len();
-                let col = line.index_for_x(local.x).unwrap_or(limit).min(limit);
+        for ix in 0..self.last_lines.len() {
+            let line_height = *self.last_line_heights.get(ix)?;
+            if local.y <= y + line_height || ix == last {
+                let row = *self.last_row_heights.get(ix)?;
+                let Some(line) = self.last_lines.get(ix).and_then(Option::as_ref) else {
+                    // Empty logical line: the caret sits at its start.
+                    return Some(self.line_start(ix));
+                };
+                let limit = line.len();
+                // Stay strictly inside the last visual row: landing exactly
+                // on the bottom edge would index one row too far.
+                let local_y = (local.y - y)
+                    .max(px(0.))
+                    .min(line_height - px(0.01));
+                let col = line
+                    .closest_index_for_position(point(local.x, local_y), row)
+                    .unwrap_or_else(|index| index)
+                    .min(limit);
                 return Some(self.line_start(ix) + col);
             }
-            y += *row;
+            y += line_height;
         }
         None
     }
@@ -579,7 +597,7 @@ impl EntityInputHandler for NotesEditor {
         // Enough for IME popup positioning: the row of the range start.
         let range = self.range_from_utf16(&range_utf16);
         let (line, _) = self.line_col(range.start);
-        let row = self.last_line_heights.get(line).copied()?;
+        let row = self.last_row_heights.get(line).copied()?;
         let mut y = px(0.);
         for height in self.last_line_heights[..line].iter() {
             y += *height;
@@ -800,16 +818,171 @@ impl Focusable for NotesEditor {
     }
 }
 
+/// One logical line after shaping, with its wrapped visual rows.
+struct RenderedLine {
+    wrapped: Option<WrappedLine>,
+    row: Pixels,
+    height: Pixels,
+    start: usize,
+    end: usize,
+}
+
 /// Everything the element needs between prepaint and paint.
 struct NotesPrepaint {
-    lines: Vec<Option<ShapedLine>>,
+    lines: Vec<Option<WrappedLine>>,
     row_heights: Vec<Pixels>,
+    line_heights: Vec<Pixels>,
     selection: Vec<PaintQuad>,
     cursor: Option<PaintQuad>,
 }
 
+/// Shapes every logical line at `width`, applying markdown styles. The
+/// element measures with this and prepaint reuses it, so the layout height
+/// and the painted height agree.
+fn shape_editor_content(editor: &NotesEditor, width: Pixels, window: &Window) -> Vec<RenderedLine> {
+    let theme = Theme::dark();
+    let style = window.text_style();
+    let base_font = style.font();
+    let base_size = style.font_size.to_pixels(window.rem_size());
+    let base_row = window.line_height();
+    let base_color = style.color;
+    let raw_lines: Vec<&str> = editor.content.split('\n').collect();
+    let parsed = markdown::parse_document(&editor.content);
+    let mut rendered = Vec::with_capacity(parsed.len());
+    let mut start = 0;
+
+    for (index, md_line) in parsed.iter().enumerate() {
+        let raw = raw_lines.get(index).copied().unwrap_or("");
+        let row = base_row * md_line.size_scale();
+        let end = start + raw.len();
+        let wrapped = if raw.is_empty() {
+            None
+        } else {
+            let runs = line_runs(&theme, &base_font, base_color, md_line, raw);
+            window
+                .text_system()
+                .shape_text(
+                    SharedString::from(raw.to_string()),
+                    base_size * md_line.size_scale(),
+                    &runs,
+                    Some(width.max(px(1.))),
+                    None,
+                )
+                .ok()
+                .and_then(|mut lines| lines.pop())
+        };
+        let height = wrapped
+            .as_ref()
+            .map_or(row, |line| line.size(row).height);
+        rendered.push(RenderedLine {
+            wrapped,
+            row,
+            height,
+            start,
+            end,
+        });
+        start = end + 1;
+    }
+    rendered
+}
+
+/// Styled runs covering one raw logical line exactly.
+fn line_runs(
+    theme: &Theme,
+    base_font: &Font,
+    base_color: gpui::Hsla,
+    md_line: &markdown::Line,
+    raw: &str,
+) -> Vec<TextRun> {
+    let mut runs = Vec::new();
+    for inline in &md_line.inlines {
+        if inline.start >= inline.end {
+            continue;
+        }
+        runs.push(TextRun {
+            len: inline.end - inline.start,
+            font: styled_font(base_font, md_line.kind, inline.style),
+            color: styled_color(theme, base_color, md_line.kind, inline.style),
+            background_color: code_background(inline.style),
+            underline: None,
+            strikethrough: None,
+        });
+    }
+    if runs.is_empty() {
+        runs.push(TextRun {
+            len: raw.len(),
+            font: base_font.clone(),
+            color: styled_color(
+                theme,
+                base_color,
+                md_line.kind,
+                markdown::InlineStyle::Normal,
+            ),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        });
+    }
+    runs
+}
+
+/// Selection quads for `[from, to)` within one logical line, split across
+/// its wrapped visual rows.
+fn selection_quads_for_line(
+    line: &WrappedLine,
+    row: Pixels,
+    bounds: Bounds<Pixels>,
+    origin_y: Pixels,
+    from: usize,
+    to: usize,
+    color: gpui::Hsla,
+) -> Vec<PaintQuad> {
+    if from >= to {
+        return Vec::new();
+    }
+    let (Some(start), Some(end)) = (
+        line.position_for_index(from, row),
+        line.position_for_index(to, row),
+    ) else {
+        return Vec::new();
+    };
+    let row_height = row.to_f64();
+    if row_height <= 0.0 {
+        return Vec::new();
+    }
+
+    let first_row = (start.y.to_f64() / row_height) as usize;
+    let last_row = (end.y.to_f64() / row_height) as usize;
+    let mut quads = Vec::new();
+    for row_index in first_row..=last_row {
+        let x0 = if row_index == first_row {
+            start.x
+        } else {
+            px(0.)
+        };
+        let x1 = if row_index == last_row {
+            end.x
+        } else {
+            bounds.size.width
+        };
+        if x1 <= x0 {
+            continue;
+        }
+        let top = origin_y + row * row_index as f32;
+        quads.push(fill(
+            Bounds::from_corners(
+                point(bounds.left() + x0, top),
+                point(bounds.left() + x1, top + row),
+            ),
+            color,
+        ));
+    }
+    quads
+}
+
 /// The text surface: shapes every line with markdown styling and paints
-/// selection + cursor. Model directly on gpui's `input` example element.
+/// selection + cursor. Modeled on gpui's `input` example element, with soft
+/// wrapping supplied by the text system.
 struct NotesElement {
     editor: Entity<NotesEditor>,
 }
@@ -839,23 +1012,33 @@ impl Element for NotesElement {
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&gpui::InspectorElementId>,
         window: &mut Window,
-        cx: &mut App,
+        _cx: &mut App,
     ) -> (LayoutId, ()) {
-        // Height is the sum of per-line row heights (headings are taller).
-        let editor = self.editor.read(cx);
-        let parsed = markdown::parse_document(&editor.content);
-        let mut height = window
-            .line_height()
-            * parsed
-                .iter()
-                .map(|line| line.size_scale())
-                .sum::<f32>();
-        height = height.max(window.line_height());
-
-        let mut style = Style::default();
-        style.size.width = relative(1.).into();
-        style.size.height = height.into();
-        (window.request_layout(style, [], cx), ())
+        // The height depends on the wrap width, so measure at the width the
+        // parent offers. Prepaint shapes again at the resolved bounds.
+        let editor = self.editor.clone();
+        let min_height = window.line_height();
+        let layout = window.request_measured_layout(
+            Style::default(),
+            move |known_dimensions, available_space, window, cx| {
+                let width = known_dimensions
+                    .width
+                    .or(match available_space.width {
+                        AvailableSpace::Definite(width) => Some(width),
+                        _ => None,
+                    })
+                    .unwrap_or(px(600.))
+                    .max(px(1.));
+                let editor = editor.read(cx);
+                let rendered = shape_editor_content(&editor, width, window);
+                let height = rendered
+                    .iter()
+                    .fold(px(0.), |total, line| total + line.height)
+                    .max(min_height);
+                size(width, height)
+            },
+        );
+        (layout, ())
     }
 
     fn prepaint(
@@ -869,98 +1052,62 @@ impl Element for NotesElement {
     ) -> Self::PrepaintState {
         let theme = Theme::dark();
         let editor = self.editor.read(cx);
-        let content = editor.content.clone();
         let selection = editor.selection.clone();
         let cursor = editor.cursor_offset();
+        let rendered = shape_editor_content(&editor, bounds.size.width.max(px(1.)), window);
+        let selection_color = theme::translucent(theme.accent, theme::SELECTION_ALPHA);
 
-        let style = window.text_style();
-        let base_font = style.font();
-        let base_size = style.font_size.to_pixels(window.rem_size());
-        let base_row = window.line_height();
-        let base_color = style.color;
-
-        let raw_lines: Vec<&str> = content.split('\n').collect();
-        let parsed = markdown::parse_document(&content);
-
-        let mut lines = Vec::with_capacity(parsed.len());
-        let mut row_heights = Vec::with_capacity(parsed.len());
+        let mut lines = Vec::with_capacity(rendered.len());
+        let mut row_heights = Vec::with_capacity(rendered.len());
+        let mut line_heights = Vec::with_capacity(rendered.len());
         let mut selection_quads = Vec::new();
         let mut cursor_quad = None;
         let mut y = bounds.top();
 
-        for (ix, md_line) in parsed.iter().enumerate() {
-            let raw = raw_lines.get(ix).copied().unwrap_or("");
-            let line_start: usize = raw_lines[..ix].iter().map(|l| l.len() + 1).sum();
-            let row = base_row * md_line.size_scale();
-
-            // Runs tile the raw line exactly (markers included).
-            let mut runs = Vec::new();
-            for inline in &md_line.inlines {
-                if inline.start >= inline.end {
-                    continue;
+        for line in rendered {
+            let from = selection.start.max(line.start);
+            let to = selection.end.min(line.end);
+            if let Some(wrapped) = line.wrapped.as_ref() {
+                if to > from {
+                    selection_quads.extend(selection_quads_for_line(
+                        wrapped,
+                        line.row,
+                        bounds,
+                        y,
+                        from - line.start,
+                        to - line.start,
+                        selection_color,
+                    ));
                 }
-                runs.push(TextRun {
-                    len: inline.end - inline.start,
-                    font: styled_font(&base_font, md_line.kind, inline.style),
-                    color: styled_color(&theme, base_color, md_line.kind, inline.style),
-                    background_color: code_background(inline.style),
-                    underline: None,
-                    strikethrough: None,
-                });
-            }
-            if runs.is_empty() {
-                runs.push(TextRun {
-                    len: raw.len(),
-                    font: base_font.clone(),
-                    color: styled_color(&theme, base_color, md_line.kind, markdown::InlineStyle::Normal),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                });
-            }
-
-            let shaped = window
-                .text_system()
-                .shape_line(SharedString::from(raw.to_string()), base_size * md_line.size_scale(), &runs, None);
-
-            // Selection quads for the part of the selection on this line.
-            let line_end = line_start + raw.len();
-            let sel_from = selection.start.max(line_start);
-            let sel_to = selection.end.min(line_end);
-            if sel_to > sel_from {
-                let x0 = shaped.x_for_index(sel_from - line_start);
-                let x1 = shaped.x_for_index(sel_to - line_start);
-                selection_quads.push(fill(
-                    Bounds::from_corners(
-                        point(bounds.left() + x0, y),
-                        point(bounds.left() + x1, y + row),
-                    ),
-                    theme::translucent(theme.accent, theme::SELECTION_ALPHA),
-                ));
-            }
-
-            // Cursor, if it rests on this line.
-            if cursor_quad.is_none() && (line_start..=line_end).contains(&cursor) {
-                let col = (cursor - line_start).min(raw.len());
-                let x = shaped.x_for_index(col);
+                if cursor_quad.is_none() && (line.start..=line.end).contains(&cursor) {
+                    let column = (cursor - line.start).min(line.end - line.start);
+                    if let Some(position) = wrapped.position_for_index(column, line.row) {
+                        cursor_quad = Some(fill(
+                            Bounds::new(
+                                point(bounds.left() + position.x, y + position.y),
+                                size(px(2.), line.row),
+                            ),
+                            theme.text,
+                        ));
+                    }
+                }
+            } else if cursor_quad.is_none() && (line.start..=line.end).contains(&cursor) {
                 cursor_quad = Some(fill(
-                    Bounds::new(point(bounds.left() + x, y), size(px(2.), row)),
+                    Bounds::new(point(bounds.left(), y), size(px(2.), line.row)),
                     theme.text,
                 ));
             }
 
-            if raw.is_empty() {
-                lines.push(None);
-            } else {
-                lines.push(Some(shaped));
-            }
-            row_heights.push(row);
-            y += row;
+            lines.push(line.wrapped);
+            row_heights.push(line.row);
+            line_heights.push(line.height);
+            y += line.height;
         }
 
         NotesPrepaint {
             lines,
             row_heights,
+            line_heights,
             selection: selection_quads,
             cursor: cursor_quad,
         }
@@ -988,11 +1135,33 @@ impl Element for NotesElement {
         }
 
         let mut y = bounds.top();
-        for (line, row) in prepaint.lines.iter().zip(prepaint.row_heights.iter()) {
+        for ((line, row), height) in prepaint
+            .lines
+            .iter()
+            .zip(&prepaint.row_heights)
+            .zip(&prepaint.line_heights)
+        {
             if let Some(line) = line {
-                line.paint(point(bounds.left(), y), *row, window, cx).ok();
+                line.paint_background(
+                    point(bounds.left(), y),
+                    *row,
+                    TextAlign::Left,
+                    Some(bounds),
+                    window,
+                    cx,
+                )
+                .ok();
+                line.paint(
+                    point(bounds.left(), y),
+                    *row,
+                    TextAlign::Left,
+                    Some(bounds),
+                    window,
+                    cx,
+                )
+                .ok();
             }
-            y += *row;
+            y += *height;
         }
 
         if focus_handle.is_focused(window) {
@@ -1004,7 +1173,8 @@ impl Element for NotesElement {
         // Stash the layout for mouse-to-offset mapping, like the input example.
         self.editor.update(cx, |editor, _| {
             editor.last_lines = std::mem::take(&mut prepaint.lines);
-            editor.last_line_heights = std::mem::take(&mut prepaint.row_heights);
+            editor.last_line_heights = std::mem::take(&mut prepaint.line_heights);
+            editor.last_row_heights = std::mem::take(&mut prepaint.row_heights);
             editor.last_bounds = Some(bounds);
         });
     }
