@@ -25,6 +25,8 @@ pub struct Theme {
     pub error: Rgba,
     /// Accents: page indicator, active zoom.
     pub accent: Rgba,
+    /// Off-screen pages waiting to rasterize.
+    pub page_placeholder: Rgba,
 }
 
 impl Theme {
@@ -38,6 +40,7 @@ impl Theme {
             text_muted: rgb(0x90909c),
             error: rgb(0xf07178),
             accent: rgb(0x7aa2f7),
+            page_placeholder: rgb(0x2a2a33),
         }
     }
 }

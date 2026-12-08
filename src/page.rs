@@ -171,6 +171,21 @@ fn canvas_overlay(
     .size_full()
 }
 
+/// A sized, non-rasterizing stand-in for a page outside the visible range.
+/// Keeps the column's total height (and therefore scroll math) exact while
+/// only the pages near the viewport are rendered.
+pub fn placeholder(doc: &Document, index: usize, width: f32, theme: &Theme) -> AnyElement {
+    let info = doc.pages()[index];
+    div()
+        .flex_none()
+        .w(px(width))
+        .h(px(info.height_at_width(width)))
+        .rounded_sm()
+        .shadow_lg()
+        .bg(theme.page_placeholder)
+        .into_any_element()
+}
+
 fn failed(
     index: usize,
     error: String,

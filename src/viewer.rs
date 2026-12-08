@@ -18,7 +18,7 @@ use crate::{
     highlight::HighlightRect,
     notes::NotesEditor,
     page::{self, PageBoundsMap, PagePaint},
-    pdf::Document,
+    pdf::{document::PageInfo, Document},
     presentation::{self, PresentationView},
     theme::{self, Theme},
     toolbar, update,
@@ -304,6 +304,53 @@ impl PdfViewer {
             top += info.height_at_width(page_width) + PAGE_GAP_PX;
         }
         top
+    }
+
+    /// Pages worth rendering: those intersecting the viewport (in content
+    /// space), padded by one page of context either side. Pages outside the
+    /// range are laid out as cheaply-sized placeholders — see the render
+    /// loop — so a 500-page document stays interactive.
+    pub(crate) fn visible_page_range(
+        pages: &[PageInfo],
+        page_width: f32,
+        scrolled: f32,
+        viewport_height: f32,
+    ) -> std::ops::Range<usize> {
+        let count = pages.len();
+        let mut first = count; // count == an empty range when there's nothing
+        let mut top = 0.0;
+        for (index, info) in pages.iter().enumerate() {
+            let bottom = top + info.height_at_width(page_width);
+            if bottom > scrolled {
+                first = index;
+                break;
+            }
+            top = bottom + PAGE_GAP_PX;
+        }
+        if first == count {
+            return 0..0;
+        }
+
+        // Scan forward past the bottom of the viewport, plus one page of
+        // context (for page-turn animations and partial overdraw).
+        let limit = scrolled + viewport_height;
+        let mut last = first;
+        let mut top = top;
+        let mut context_left = 1;
+        for (index, info) in pages.iter().enumerate().skip(first) {
+            if top > limit && context_left == 0 {
+                break;
+            }
+            last = index;
+            if top > limit {
+                context_left -= 1;
+            }
+            top += info.height_at_width(page_width) + PAGE_GAP_PX;
+        }
+
+        // One page of context above as well.
+        first = first.saturating_sub(1);
+        first..(last + 1).min(count)
     }
 
     fn scrolled_by(&self) -> f32 {
@@ -732,31 +779,45 @@ impl Render for PdfViewer {
                     .gap_3()
                     .py_3()
                     .on_scroll_wheel(cx.listener(Self::on_pages_scrolled));
-                // TODO(perf): every page is laid out eagerly. For very large
-                // documents, virtualize: gpui's `uniform_list`/`list`, or a
-                // windowed range around the current page computed from the
-                // scroll offset and page geometry.
+                let viewport_height = _window.viewport_size().height.to_f64() as f32;
+                let visible = Self::visible_page_range(
+                    doc.pages(),
+                    page_width,
+                    self.scrolled_by(),
+                    viewport_height,
+                );
+                // Only pages in the visible range rasterize; the rest are
+                // placeholders with the exact same size, so layout, scroll
+                // and page-index math are unchanged.
                 for index in 0..count {
-                    let highlights = Self::highlights_for(&self.highlights, index);
-                    let preview = self.drag.filter(|drag| drag.page == index).map(|drag| {
-                        HighlightRect::new(
-                            index,
-                            drag.start.0,
-                            drag.start.1,
-                            drag.current.0,
-                            drag.current.1,
-                            self.highlight_color,
-                        )
-                    });
-                    let paint = PagePaint {
-                        highlights,
-                        preview,
-                        bounds_sink: Some(self.page_bounds.clone()),
-                        highlighting,
+                    let in_window = visible.contains(&index);
+                    let paint = if in_window {
+                        let highlights = Self::highlights_for(&self.highlights, index);
+                        let preview = self.drag.filter(|drag| drag.page == index).map(|drag| {
+                            HighlightRect::new(
+                                index,
+                                drag.start.0,
+                                drag.start.1,
+                                drag.current.0,
+                                drag.current.1,
+                                self.highlight_color,
+                            )
+                        });
+                        Some(PagePaint {
+                            highlights,
+                            preview,
+                            bounds_sink: Some(self.page_bounds.clone()),
+                            highlighting,
+                        })
+                    } else {
+                        None
                     };
-                    pages = pages.child(page::interactive_page(
-                        doc, index, page_width, &paint, cx, &theme,
-                    ));
+                    pages = pages.child(match paint {
+                        Some(paint) => page::interactive_page(
+                            doc, index, page_width, &paint, cx, &theme,
+                        ),
+                        None => page::placeholder(doc, index, page_width, &theme),
+                    });
                 }
                 pages.into_any_element()
             }

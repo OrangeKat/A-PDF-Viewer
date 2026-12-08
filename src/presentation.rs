@@ -113,6 +113,10 @@ impl Render for PresentationView {
             match viewer.document() {
                 Some(doc) => {
                     let count = doc.page_count();
+                    let viewport_height = window.viewport_size().height.to_f64() as f32;
+                    let scrolled = -(self.scroll.offset().y.to_f64() as f32);
+                    let visible =
+                        PdfViewer::visible_page_range(doc.pages(), width, scrolled, viewport_height);
                     let mut column = div()
                         .id("presentation-pages")
                         .track_scroll(&self.scroll)
@@ -125,13 +129,20 @@ impl Render for PresentationView {
                         .gap_3()
                         .py_3();
                     for index in 0..count {
-                        let paint = PagePaint {
-                            highlights: PdfViewer::highlights_for(&viewer.all_highlights(), index),
-                            preview: None,
-                            bounds_sink: None, // read-only window: never record bounds
-                            highlighting: false,
-                        };
-                        column = column.child(page::page(doc, index, width, &paint, &theme));
+                        if visible.contains(&index) {
+                            let paint = PagePaint {
+                                highlights: PdfViewer::highlights_for(
+                                    &viewer.all_highlights(),
+                                    index,
+                                ),
+                                preview: None,
+                                bounds_sink: None, // read-only window: never record bounds
+                                highlighting: false,
+                            };
+                            column = column.child(page::page(doc, index, width, &paint, &theme));
+                        } else {
+                            column = column.child(page::placeholder(doc, index, width, &theme));
+                        }
                     }
                     column.into_any_element()
                 }
