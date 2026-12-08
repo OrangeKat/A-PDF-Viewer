@@ -28,6 +28,8 @@ pub struct Theme {
     pub accent: Rgba,
     /// Off-screen pages waiting to rasterize.
     pub page_placeholder: Rgba,
+    /// Hover background for interactive elements (Zed's element.hover).
+    pub element_hover: Rgba,
 }
 
 impl Theme {
@@ -42,6 +44,7 @@ impl Theme {
             error: rgb(0xe06c75),
             accent: rgb(0x61afef),
             page_placeholder: rgb(0x2c313a),
+            element_hover: rgb(0x3e4451),
         }
     }
 }

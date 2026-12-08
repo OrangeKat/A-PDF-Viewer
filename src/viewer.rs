@@ -784,7 +784,7 @@ impl PdfViewer {
             .flex()
             .flex_row()
             .items_center()
-            .gap_3()
+            .gap_2()
             // Left padding only: the window buttons sit flush against the
             // window's top-right corner, with no dead band beside them.
             .pl(px(12.))
@@ -810,7 +810,7 @@ impl PdfViewer {
                     .child(
                         div()
                             .flex_none()
-                            .text_color(theme.text)
+                            .text_color(theme.text_muted)
                             .child(format!("APV v{}", update::current_version())),
                     )
                     .child(toolbar::title_zone(theme, &state)),

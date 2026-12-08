@@ -5,7 +5,7 @@
 //! these controls into the titlebar row instead of rendering a separate bar;
 //! see [`render`] vs [`controls`].
 
-use gpui::{Context, MouseButton, MouseUpEvent, Rgba, SharedString, Window, div, prelude::*};
+use gpui::{Context, MouseButton, MouseUpEvent, Rgba, SharedString, Window, div, prelude::*, px};
 
 use crate::{
     theme::{self, Theme},
@@ -41,7 +41,7 @@ pub fn render(
         .flex()
         .flex_row()
         .items_center()
-        .gap_3()
+        .gap_2()
         .px_3()
         .py_2()
         .flex_none()
@@ -114,7 +114,7 @@ pub fn controls(
         .flex()
         .flex_row()
         .items_center()
-        .gap_3()
+        .gap_2()
         .flex_none()
         // Tools + swatches.
         .child(tool_group)
@@ -161,7 +161,8 @@ pub fn controls(
         .child(hint(theme, "Ctrl+O".into()))
 }
 
-/// A clickable text button.
+/// A clickable text button, Zed-style: flat and muted at rest, a low-alpha
+/// hover wash, and color only for state (active tool / call to action).
 fn button(
     theme: &Theme,
     label: SharedString,
@@ -175,29 +176,35 @@ fn button(
               window: &mut Window,
               cx: &mut Context<PdfViewer>| on_click(viewer, window, cx),
     );
+    let hover_bg = if active {
+        theme::translucent(theme.accent, 0.24)
+    } else {
+        gpui::Hsla::from(theme.element_hover)
+    };
+    let hover_fg = if active { theme.accent } else { theme.text };
     div()
         .flex_none()
-        .px_2()
-        .py_0p5()
+        .h(px(24.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .justify_center()
         .rounded_md()
         .map(|this| {
             if active {
-                this.bg(theme::translucent(theme.accent, 0.25))
+                this.bg(theme::translucent(theme.accent, 0.16))
                     .text_color(theme.accent)
             } else {
                 this.text_color(theme.text_muted)
             }
         })
-        .hover(|this| {
-            this.bg(theme::translucent(theme.border, 0.5))
-                .cursor_pointer()
-        })
+        .hover(move |this| this.bg(hover_bg).text_color(hover_fg).cursor_pointer())
         .on_mouse_up(MouseButton::Left, listener)
         .child(label)
         .into_any_element()
 }
 
-/// A highlighter color swatch.
+/// A highlighter color swatch: a small dot, ringed in accent when selected.
 fn swatch(
     theme: &Theme,
     color: Rgba,
@@ -209,28 +216,31 @@ fn swatch(
             viewer.set_highlight_color(color, cx);
         },
     );
+    let ring = if selected { theme.accent } else { theme.border };
     div()
         .flex_none()
-        .size_4()
+        .size_3p5()
         .rounded_full()
-        .bg(theme::translucent(color, 0.9))
+        .bg(theme::translucent(color, 0.95))
         .map(|this| {
             if selected {
-                this.border_2().border_color(theme.text)
+                this.border_2().border_color(ring)
             } else {
-                this.border_1().border_color(theme.border)
+                this.border_1().border_color(ring)
             }
         })
-        .hover(|this| this.cursor_pointer())
+        .hover(move |this| this.border_color(theme.accent).cursor_pointer())
         .on_mouse_up(MouseButton::Left, listener)
         .into_any_element()
 }
 
+/// A quiet readout (page position, key hint): Zed keeps secondary chrome in
+/// the muted text color and reserves color for state.
 fn hint(theme: &Theme, text: String) -> impl IntoElement {
     div().flex_none().text_color(theme.text_muted).child(text)
 }
 
-/// An accented readout (the zoom level).
+/// A readout with a little more weight than a hint (the zoom level).
 fn badge(theme: &Theme, text: String) -> impl IntoElement {
-    div().flex_none().text_color(theme.accent).child(text)
+    div().flex_none().text_color(theme.text).child(text)
 }
