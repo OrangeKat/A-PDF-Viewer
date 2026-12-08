@@ -133,6 +133,11 @@ impl NotesEditor {
         cx.notify();
     }
 
+    /// The current notes source. Used by the review export.
+    pub fn content(&self) -> &str {
+        &self.content
+    }
+
     /// Writes the buffer to the sidecar file, if one is set.
     pub fn save(&mut self, _cx: &mut Context<Self>) {
         if let Some(path) = &self.file {

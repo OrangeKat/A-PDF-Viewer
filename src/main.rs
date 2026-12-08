@@ -20,6 +20,7 @@
 //! | [`highlight`]    | Highlight annotation model                                |
 //! | [`markdown`]     | Tiny markdown model used to style notes live              |
 //! | [`update`]       | Self-updates: manifest, download, swap, restart            |
+//! | [`annotations`]  | Highlight sidecar persistence and review export           |
 //! | [`toolbar`]      | Tools, swatches, position, zoom readouts                  |
 //! | [`titlebar`]     | The custom titlebar and window controls                   |
 //! | [`selection`]    | Text selection over the glyph layer                       |
@@ -29,6 +30,7 @@
 //!
 //! Entry point: see [`main`].
 
+mod annotations;
 mod highlight;
 mod markdown;
 mod notes;

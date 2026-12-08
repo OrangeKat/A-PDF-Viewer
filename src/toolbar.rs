@@ -28,6 +28,8 @@ pub struct ToolbarState<'a> {
     pub update_status: Option<&'a str>,
     /// Newer version offered by the update channel, if any.
     pub update_available: Option<&'a str>,
+    /// Short status line (export/save feedback).
+    pub status: Option<&'a str>,
 }
 
 /// Renders the standalone toolbar. `cx` is the viewer's context, used to
@@ -142,6 +144,11 @@ pub fn controls(
         .when_some(state.update_status, |this, status| {
             this.child(hint(theme, status.to_string()))
         })
+        // Export/save feedback, if any. Keep it short so it cannot crowd
+        // the window controls off the right edge.
+        .when_some(state.status, |this, status| {
+            this.child(status_hint(theme, status.to_string()))
+        })
         // Pane and window controls.
         .child(button(
             theme,
@@ -157,8 +164,14 @@ pub fn controls(
             cx,
             |viewer, _window, cx| viewer.open_presentation(cx),
         ))
-        // The one key worth advertising in the UI itself.
-        .child(hint(theme, "Ctrl+O".into()))
+        // Notes + highlights as a standalone markdown file.
+        .child(button(
+            theme,
+            "Export".into(),
+            false,
+            cx,
+            |viewer, _window, cx| viewer.export_review(cx),
+        ))
 }
 
 /// A clickable text button: flat and muted at rest, a low-alpha hover wash,
@@ -238,6 +251,17 @@ fn swatch(
 /// color is reserved for state and calls to action.
 fn hint(theme: &Theme, text: String) -> impl IntoElement {
     div().flex_none().text_color(theme.text_muted).child(text)
+}
+
+/// A transient status message with a hard width cap, so a long path or
+/// error cannot push the toolbar controls out of the window.
+fn status_hint(theme: &Theme, text: String) -> impl IntoElement {
+    div()
+        .flex_none()
+        .max_w(px(200.))
+        .overflow_x_hidden()
+        .text_color(theme.text_muted)
+        .child(text)
 }
 
 /// A readout with a little more weight than a hint (the zoom level).

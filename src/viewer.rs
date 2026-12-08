@@ -19,6 +19,7 @@ use gpui::{
 };
 
 use crate::{
+    annotations,
     highlight::HighlightRect,
     notes::NotesEditor,
     page::{self, PageBoundsMap, PagePaint},
@@ -59,6 +60,7 @@ actions!(
         CopySelection,
         SelectAll,
         ToggleFullscreen,
+        ExportReview,
         Quit,
     ]
 );
@@ -176,6 +178,13 @@ pub struct PdfViewer {
     notes_width: f32,
     /// Notes divider drag in progress.
     notes_resize: Option<NotesResize>,
+    /// Sidecar for the open document's highlights (`<file>.apv.json`).
+    annotations_path: Option<PathBuf>,
+    /// False in demo mode or after a sidecar load failure, so an unreadable
+    /// file is never silently overwritten.
+    persist_annotations: bool,
+    /// Short-lived status line for export/save feedback.
+    status: Option<String>,
     /// Next annotation group id (quads from one drag share it).
     next_group: u32,
     /// Undo/redo stacks for highlight edits.
@@ -212,6 +221,9 @@ impl PdfViewer {
             scrollbar_drag: None,
             notes_width: NOTES_DEFAULT_WIDTH_PX,
             notes_resize: None,
+            annotations_path: None,
+            persist_annotations: false,
+            status: None,
             next_group: 1,
             history: Vec::new(),
             redo_stack: Vec::new(),
@@ -248,6 +260,7 @@ impl PdfViewer {
             KeyBinding::new("f5", Present, Some(KEY_CONTEXT)),
             KeyBinding::new("ctrl-s", SaveNotes, Some(KEY_CONTEXT)),
             KeyBinding::new("ctrl-shift-u", CheckForUpdates, Some(KEY_CONTEXT)),
+            KeyBinding::new("ctrl-e", ExportReview, Some(KEY_CONTEXT)),
             KeyBinding::new("f11", ToggleFullscreen, Some(KEY_CONTEXT)),
             // Page column only: selection acts on the pages, so these stay
             // out of the notes editor's way.
@@ -286,6 +299,10 @@ impl PdfViewer {
     /// Seeds demo content (text highlights + notes + split pane). Used by
     /// the `--demo` startup flag.
     pub fn enable_demo(&mut self, cx: &mut Context<Self>) {
+        // Demo content is illustrative only: never write it over the real
+        // sidecar files.
+        self.persist_annotations = false;
+        self.highlights.clear();
         self.notes_open = true;
         self.notes.update(cx, |notes, cx| notes.load_demo(cx));
         if let Some(doc) = self.document.as_ref() {
@@ -327,11 +344,49 @@ impl PdfViewer {
     }
 
     fn set_document(&mut self, document: Document, cx: &mut Context<Self>) {
-        // Notes live in a sidecar next to the PDF: `thing.pdf.notes.md`.
+        // Notes and highlights live in sidecars next to the PDF:
+        // `thing.pdf.notes.md` and `thing.pdf.apv.json`.
         let notes_path = notes_sidecar(document.path());
+        let annotations_path = annotations::sidecar_path(document.path());
         self.notes
             .update(cx, |notes, cx| notes.set_file(notes_path, cx));
-        self.highlights.clear();
+
+        self.status = None;
+        match annotations::load(&annotations_path) {
+            Ok(loaded) => {
+                // Ignore annotations for pages this document does not have
+                // (for example, a sidecar left over from another revision).
+                let page_count = document.page_count();
+                self.highlights = loaded
+                    .into_iter()
+                    .filter(|highlight| highlight.page < page_count)
+                    .collect();
+                self.persist_annotations = true;
+            }
+            Err(error) => {
+                eprintln!("APV: {error:#}");
+                self.highlights.clear();
+                // Park the unreadable file instead of overwriting it, then
+                // start a fresh sidecar so new work is still saved.
+                let backup = annotations::backup_path(&annotations_path);
+                if std::fs::rename(&annotations_path, &backup).is_ok() {
+                    self.persist_annotations = true;
+                    self.status = Some("unreadable highlights backed up".into());
+                } else {
+                    self.persist_annotations = false;
+                    self.status = Some("could not read saved highlights".into());
+                }
+            }
+        }
+        self.next_group = self
+            .highlights
+            .iter()
+            .map(|highlight| highlight.group)
+            .max()
+            .unwrap_or(0)
+            .wrapping_add(1)
+            .max(1);
+        self.annotations_path = Some(annotations_path);
         self.selection = None;
         self.drag = None;
         self.document = Some(document);
@@ -656,6 +711,25 @@ impl PdfViewer {
             added: quads,
             removed: replaced,
         });
+        self.save_annotations();
+    }
+
+    /// Writes the current highlights beside the PDF. Called after every
+    /// committed highlight change; failures surface as a short status.
+    fn save_annotations(&mut self) {
+        if !self.persist_annotations {
+            return;
+        }
+        let result = match (&self.annotations_path, self.document.as_ref()) {
+            (Some(path), Some(document)) => {
+                Some(annotations::save(path, document, &self.highlights))
+            }
+            _ => None,
+        };
+        if let Some(Err(error)) = result {
+            eprintln!("APV: failed to save highlights: {error:#}");
+            self.status = Some("could not save highlights".into());
+        }
     }
 
     /// The current selection as per-line quads on `index`, ready to paint.
@@ -718,6 +792,7 @@ impl PdfViewer {
             added: Vec::new(),
             removed,
         });
+        self.save_annotations();
         cx.notify();
     }
 
@@ -763,6 +838,7 @@ impl PdfViewer {
         };
         self.apply_edit(&inverse);
         self.redo_stack.push(edit);
+        self.save_annotations();
         cx.notify();
     }
 
@@ -772,6 +848,7 @@ impl PdfViewer {
         };
         self.apply_edit(&edit);
         self.history.push(edit);
+        self.save_annotations();
         cx.notify();
     }
 
@@ -1164,6 +1241,85 @@ impl PdfViewer {
         self.open_presentation(cx);
     }
 
+    fn export_review_action(
+        &mut self,
+        _: &ExportReview,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.export_review(cx);
+    }
+
+    /// Writes a standalone markdown review of this PDF's notes and
+    /// highlights. The user picks the destination; if the platform has no
+    /// save dialog, the file goes next to the PDF.
+    pub(crate) fn export_review(&mut self, cx: &mut Context<Self>) {
+        // Make sure both sidecars are current before taking the snapshot.
+        self.notes.update(cx, |notes, cx| notes.save(cx));
+        self.save_annotations();
+
+        let Some(document) = self.document.as_ref() else {
+            self.status = Some("open a PDF first".into());
+            cx.notify();
+            return;
+        };
+        let notes = self.notes.read(cx).content().to_string();
+        let annotations = annotations::collect_review(document, &self.highlights);
+        let markdown = annotations::review_markdown(
+            document.file_name(),
+            document.page_count(),
+            &notes,
+            &annotations,
+            update::current_version(),
+        );
+        let directory = document
+            .path()
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let suggested = annotations::review_file_name(document.path());
+        let fallback = annotations::default_review_path(document.path());
+
+        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
+        self.status = Some("choose where to save the review…".into());
+        cx.notify();
+
+        cx.spawn(async move |viewer: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let target = match receiver.await {
+                Ok(Ok(Some(path))) => path,
+                // Cancelled: clear the "choose a destination" prompt.
+                Ok(Ok(None)) => {
+                    viewer
+                        .update(cx, |viewer, cx| {
+                            viewer.status = None;
+                            cx.notify();
+                        })
+                        .ok();
+                    return;
+                }
+                // No dialog available: still produce the review beside the PDF.
+                _ => fallback,
+            };
+            let result = std::fs::write(&target, markdown);
+            viewer
+                .update(cx, |viewer, cx| {
+                    viewer.status = Some(match result {
+                        Ok(()) => format!(
+                            "review saved: {}",
+                            target
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .unwrap_or("review.md")
+                        ),
+                        Err(error) => format!("export failed: {error}"),
+                    });
+                    cx.notify();
+                })
+                .ok();
+        })
+        .detach();
+    }
+
     /// Checks the update channel; if a newer build is published, downloads
     /// it, swaps it in, and restarts into it. `Ctrl+Shift+U`.
     fn check_for_updates(&mut self, _: &CheckForUpdates, _window: &mut Window, cx: &mut Context<Self>) {
@@ -1374,6 +1530,9 @@ impl Render for PdfViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::dark();
         let fullscreen = window.is_fullscreen();
+        // The bar is dense; only show transient status text when there is
+        // room for it next to the controls.
+        let show_status = window.viewport_size().width.to_f64() > 900.0;
 
         // Snapshot what the toolbar needs up front (owned), so nothing below
         // has to fight the document borrow.
@@ -1534,6 +1693,7 @@ impl Render for PdfViewer {
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::toggle_fullscreen))
+            .on_action(cx.listener(Self::export_review_action))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo));
 
@@ -1551,6 +1711,11 @@ impl Render for PdfViewer {
                 version: update::current_version(),
                 update_status: self.update_status.as_deref(),
                 update_available: self.update_available.as_deref(),
+                status: if show_status {
+                    self.status.as_deref()
+                } else {
+                    None
+                },
             };
             root = root.child(if CUSTOM_TITLEBAR {
                 // One seamless bar: title, every tool, window buttons.

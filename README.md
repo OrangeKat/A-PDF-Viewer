@@ -18,9 +18,9 @@
 </p>
 
 **What works:** open and render PDFs, smooth scrolling, zoom, text selection
-and copying, a highlighter with a color picker, a markdown notes pane beside
-the document, true fullscreen, and a presentation window for screen sharing.
-See the keybinding table below.
+and copying, a highlighter with saved annotations, a markdown notes pane
+beside the document, one-click review export, true fullscreen, and a
+presentation window for screen sharing. See the keybinding table below.
 
 ## Install on Windows
 
@@ -57,8 +57,9 @@ bundled `libs\pdfium.dll` is found).
   Painting over an existing highlight replaces it instead of stacking;
   `Ctrl+Z` / `Ctrl+Shift+Z` undo and redo highlight edits, and right-click
   erases a whole annotation; `Esc` returns to the select tool. Highlights
-  are app-level annotations (kept in memory, not written into the PDF
-  file).
+  are app-level annotations, saved next to the PDF as `<file>.apv.json` and
+  loaded automatically when the same PDF is reopened. The PDF itself is
+  never modified.
 - **Notes pane**: `Ctrl+N` toggles a markdown editor beside the document.
   Drag the divider between the pages and the notes to resize the pane
   (double-click it to reset). It styles headings, lists, quotes, code
@@ -74,10 +75,29 @@ bundled `libs\pdfium.dll` is found).
 - **Fullscreen**: `F11` gives the page the whole monitor, hiding the titlebar
   and toolbar; `F11` or `Esc` restores the chrome. The maximize button (or a
   double click on the titlebar) maximizes and restores the window normally.
+- **Review export**: `Ctrl+E` (or the **Export** button) writes a standalone
+  markdown review: the notes verbatim, then every highlight grouped by page
+  and color with the text it covers. A save dialog picks the destination;
+  if the platform has no dialog, the file is written beside the PDF as
+  `<file>.review.md`. This is the file to send to someone who does not have
+  APV.
 - **Themed chrome**: on Windows/macOS the titlebar is app-drawn and blends
   with the theme (drag, double-click to maximize/restore, window controls),
   and the page view uses a slim custom scrollbar. The palette is
   **Catppuccin Mocha**.
+
+### Where your work is saved
+
+Annotations live beside the PDF, so no data is written into the original
+document:
+
+- `<file>.apv.json` - highlights (geometry, color, grouping), saved after
+  every change and loaded when the PDF is opened again.
+- `<file>.notes.md` - the markdown notes, autosaved as you type.
+- `<file>.review.md` - the exported review, written wherever you choose.
+
+Keep these files next to the PDF and the work travels with it. All three
+are plain text and reviewable outside APV.
 
 Tip: `apv --demo file.pdf` seeds sample highlights, notes, the split
 pane and the presentation window so you can see everything at once.
@@ -103,6 +123,7 @@ src/
 ├── presentation.rs   The audience-facing presentation window
 ├── highlight.rs      Highlight annotation model (page-fraction rects)
 ├── update.rs         Self-updates: manifest, download, swap, restart
+├── annotations.rs    Highlight sidecar persistence + review export
 ├── toolbar.rs        Tools, swatches, page/zoom readouts
 ├── titlebar.rs       Custom titlebar and window controls
 ├── selection.rs      Text selection over the glyph layer
@@ -343,6 +364,7 @@ notes editor; modifier keys work everywhere.
 | `Ctrl+S`                       | Save notes now                  |
 | `F5`                           | Open presentation window        |
 | `F11`                          | Toggle fullscreen               |
+| `Ctrl+E`                       | Export notes + highlights       |
 | `Ctrl+Shift+U`                 | Check for updates               |
 | `Ctrl+Q`                       | Quit                            |
 
