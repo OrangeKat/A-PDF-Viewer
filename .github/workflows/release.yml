@@ -1,4 +1,4 @@
-# Builds release artifacts and — on a tag (v1, v2, ...) — publishes a
+# Builds release artifacts and - on a tag (v1, v2, ...) - publishes a
 # GitHub Release with:
 #
 #   apv-setup-<version>-windows-x64.exe   Windows installer (Inno Setup)
@@ -17,7 +17,7 @@ name: Release
 on:
   push:
     # Every push to main publishes a release (auto-tagged v<version>), so
-    # bugfixes ship with a commit — no tagging step. Tags are reserved for
+    # bugfixes ship with a commit - no tagging step. Tags are reserved for
     # majors (v1, v2, ...), which still publish as N.0.0.
     branches: [main]
     tags: ["v*"]
@@ -99,6 +99,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxcb1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev zip
 
+      - name: Run unit and regression tests
+        run: cargo test --target ${{ matrix.target }}
+
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }}
 
@@ -175,8 +178,8 @@ jobs:
       - name: Compute update-manifest.json
         run: |
           VERSION="${{ needs.version.outputs.version }}"
-          # Tag pushes use their tag (majors). Everything else — pushes to
-          # main and manual runs — publishes a patch release tagged
+          # Tag pushes use their tag (majors). Everything else - pushes to
+          # main and manual runs - publishes a patch release tagged
           # v<version>; vN major tags are untouched, so the version formula
           # that counts from the last major keeps working.
           if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then

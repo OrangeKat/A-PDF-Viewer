@@ -310,3 +310,56 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     name.push_str(suffix);
     path.with_file_name(name)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_comparison_is_numeric_not_lexical() {
+        assert!(is_newer("1.0.9", "1.0.10"));
+        assert!(!is_newer("1.0.10", "1.0.9"));
+        assert!(is_newer("v1.2.3", "1.2.4"));
+        assert!(!is_newer("1.2.3", "1.2.3"));
+    }
+
+    #[test]
+    fn version_comparison_tolerates_missing_parts() {
+        assert!(is_newer("1.0", "1.0.1"));
+        assert!(!is_newer("1.0.1", "1.0"));
+    }
+
+    #[test]
+    fn relative_downloads_resolve_against_the_manifest() {
+        assert_eq!(
+            resolve_relative("https://host/releases/v1/manifest.json", "app.zip"),
+            "https://host/releases/v1/app.zip"
+        );
+        assert_eq!(
+            resolve_relative("https://host/manifest.json", "https://cdn/app.zip"),
+            "https://cdn/app.zip"
+        );
+    }
+
+    #[test]
+    fn sha256_verification_accepts_and_rejects() {
+        // sha256("abc")
+        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(verify_sha256(b"abc", digest).is_ok());
+        assert!(verify_sha256(b"abc", &digest.to_uppercase()).is_ok());
+        assert!(verify_sha256(b"abd", digest).is_err());
+    }
+
+    #[test]
+    fn manifest_parses_optional_fields() {
+        let json = br#"{
+            "version": "1.2.3",
+            "downloads": { "linux-x64": "app" }
+        }"#;
+        let manifest: UpdateManifest = serde_json::from_slice(json).unwrap();
+        assert_eq!(manifest.version, "1.2.3");
+        assert_eq!(manifest.downloads["linux-x64"], "app");
+        assert!(manifest.notes.is_empty());
+        assert!(manifest.sha256.is_empty());
+    }
+}

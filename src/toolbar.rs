@@ -161,8 +161,8 @@ pub fn controls(
         .child(hint(theme, "Ctrl+O".into()))
 }
 
-/// A clickable text button, Zed-style: flat and muted at rest, a low-alpha
-/// hover wash, and color only for state (active tool / call to action).
+/// A clickable text button: flat and muted at rest, a low-alpha hover wash,
+/// and color only for state (active tool or call to action).
 fn button(
     theme: &Theme,
     label: SharedString,
@@ -234,8 +234,8 @@ fn swatch(
         .into_any_element()
 }
 
-/// A quiet readout (page position, key hint): Zed keeps secondary chrome in
-/// the muted text color and reserves color for state.
+/// A quiet readout (page position, key hint). Secondary chrome stays muted;
+/// color is reserved for state and calls to action.
 fn hint(theme: &Theme, text: String) -> impl IntoElement {
     div().flex_none().text_color(theme.text_muted).child(text)
 }

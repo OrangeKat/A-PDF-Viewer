@@ -72,3 +72,42 @@ impl HighlightRect {
         fill(quad, crate::theme::translucent(self.color, theme::HIGHLIGHT_ALPHA))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn color() -> Rgba {
+        crate::theme::highlight_colors()[0]
+    }
+
+    #[test]
+    fn constructor_normalizes_corner_order() {
+        let forward = HighlightRect::new(2, 0.1, 0.2, 0.3, 0.4, color());
+        let reversed = HighlightRect::new(2, 0.3, 0.4, 0.1, 0.2, color());
+        assert_eq!(forward.x0, reversed.x0);
+        assert_eq!(forward.y0, reversed.y0);
+        assert_eq!(forward.x1, reversed.x1);
+        assert_eq!(forward.y1, reversed.y1);
+    }
+
+    #[test]
+    fn contains_uses_padding_for_easy_right_clicks() {
+        let rect = HighlightRect::new(0, 0.2, 0.2, 0.4, 0.25, color());
+        assert!(rect.contains(0.3, 0.22, 0.0));
+        assert!(!rect.contains(0.1, 0.22, 0.0));
+        assert!(rect.contains(0.19, 0.22, 0.02));
+    }
+
+    #[test]
+    fn area_is_the_normalized_fraction() {
+        let rect = HighlightRect::new(0, 0.1, 0.1, 0.5, 0.3, color());
+        assert!((rect.area() - 0.08).abs() < 1e-6);
+    }
+
+    #[test]
+    fn group_tagging_is_chainable() {
+        let rect = HighlightRect::new(0, 0.0, 0.0, 0.1, 0.1, color()).with_group(7);
+        assert_eq!(rect.group, 7);
+    }
+}

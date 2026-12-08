@@ -2,11 +2,12 @@
 //! one full page at a time, like a slide deck.
 //!
 //! Open it with `F5` (or the toolbar button) and screen-share *that window*
-//! while you keep the main window - with notes - for yourself. It follows
-//! the presenter's page: scrolling or paging in the main window moves the
-//! audience view on page boundaries only, never as a partial scroll. The
-//! mouse wheel and page keys work here too, and drive the main window.
-//! `Esc` closes it.
+//! while you keep the main window - with notes - for yourself. It opens
+//! fullscreen on the current monitor; `F11` toggles back to a window. The
+//! deck follows the presenter's page: scrolling or paging in the main window
+//! moves the audience view on page boundaries only, never as a partial
+//! scroll. The mouse wheel and page keys work here too, and drive the main
+//! window. `Esc` closes it.
 
 use std::time::{Duration, Instant};
 
@@ -21,7 +22,7 @@ use crate::{
     viewer::{NextPage, PdfViewer, PreviousPage},
 };
 
-actions!(presentation, [Close]);
+actions!(presentation, [Close, ToggleFullscreen]);
 
 pub const KEY_CONTEXT: &str = "Presentation";
 
@@ -61,6 +62,7 @@ impl PresentationView {
             KeyBinding::new("pageup", PreviousPage, Some(KEY_CONTEXT)),
             KeyBinding::new("left", PreviousPage, Some(KEY_CONTEXT)),
             KeyBinding::new("escape", Close, Some(KEY_CONTEXT)),
+            KeyBinding::new("f11", ToggleFullscreen, Some(KEY_CONTEXT)),
         ]);
     }
 
@@ -96,6 +98,15 @@ impl PresentationView {
     fn close(&mut self, _: &Close, window: &mut Window, _cx: &mut Context<Self>) {
         window.remove_window();
     }
+
+    fn toggle_fullscreen(
+        &mut self,
+        _: &ToggleFullscreen,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        window.toggle_fullscreen();
+    }
 }
 
 impl Render for PresentationView {
@@ -121,6 +132,7 @@ impl Render for PresentationView {
 
                     let paint = PagePaint {
                         highlights: PdfViewer::highlights_for(&viewer.all_highlights(), index),
+                        selection: Vec::new(),
                         preview: Vec::new(),
                         bounds_sink: None, // read-only window: never record bounds
                         cursor: gpui::CursorStyle::Arrow,
@@ -156,6 +168,7 @@ impl Render for PresentationView {
             .on_action(cx.listener(Self::next_page))
             .on_action(cx.listener(Self::previous_page))
             .on_action(cx.listener(Self::close))
+            .on_action(cx.listener(Self::toggle_fullscreen))
             .on_scroll_wheel(cx.listener(Self::on_wheel))
             .child(content)
     }
@@ -167,11 +180,13 @@ impl Focusable for PresentationView {
     }
 }
 
-/// Window options for opening a presentation window, centered on screen.
+/// Window options for the presentation window. It opens fullscreen on the
+/// current monitor; `F11` toggles back to a window (restoring roughly a
+/// slide-sized 900x1100 window) and `Esc` closes it.
 pub fn window_options(cx: &App) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(900.), px(1100.)), cx);
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(WindowBounds::Fullscreen(bounds)),
         titlebar: Some(gpui::TitlebarOptions {
             title: Some("Presentation - APV".into()),
             ..Default::default()

@@ -3,8 +3,8 @@
 //! gpui's portable hooks aren't sufficient here: `start_window_move()` is an
 //! empty default on Windows (dragging silently does nothing) and `zoom()`
 //! only maximizes, never restores. These helpers drive the platform
-//! directly, targeting the foreground window (the one that was just
-//! clicked, which includes the presentation window when it is in front).
+//! directly against the foreground window, which is the window whose
+//! titlebar just received the click.
 
 /// Starts the native caption drag loop (the same one a real titlebar gets).
 #[cfg(windows)]

@@ -766,7 +766,7 @@ impl Element for NotesElement {
                         point(bounds.left() + x0, y),
                         point(bounds.left() + x1, y + row),
                     ),
-                    theme::translucent(theme.accent, 0.30),
+                    theme::translucent(theme.accent, theme::SELECTION_ALPHA),
                 ));
             }
 

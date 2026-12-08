@@ -1,4 +1,4 @@
-; APV — per-user Windows installer (Inno Setup 6).
+; APV - per-user Windows installer (Inno Setup 6).
 ;
 ; Built by .github/workflows/release.yml on windows-latest, with the
 ; git-derived version passed in:
@@ -6,7 +6,7 @@
 ;
 ; Design notes:
 ; - Installs to %LOCALAPPDATA%\Programs\APV: no admin prompt, and the user
-;   can always write the directory — which is what lets the in-app
+;   can always write the directory - which is what lets the in-app
 ;   self-updater (Ctrl+Shift+U) rename apv.exe aside and drop a new one in
 ;   place without ever re-running this installer.
 ; - A fixed AppId means newer setup builds upgrade an existing install in
@@ -24,7 +24,7 @@
 #define RepoRoot "..\.."
 
 [Setup]
-; Stable application identity — do not change between releases.
+; Stable application identity - do not change between releases.
 AppId={{9E4F2C7A-6D1B-4F8E-A3C2-7B5D9E0F1A2C}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
@@ -71,7 +71,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 
 [Registry]
 ; Opt-in association (per user). We never delete the user's .pdf value on
-; uninstall — they may have switched to another app since.
+; uninstall - they may have switched to another app since.
 Root: HKCU; Subkey: "Software\Classes\.pdf"; ValueType: string; ValueName: ""; ValueData: "APV.pdf"; Tasks: associatepdf
 Root: HKCU; Subkey: "Software\Classes\APV.pdf"; ValueType: string; ValueName: ""; ValueData: "PDF document"; Flags: uninsdeletekey; Tasks: associatepdf
 Root: HKCU; Subkey: "Software\Classes\APV.pdf\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"; Tasks: associatepdf

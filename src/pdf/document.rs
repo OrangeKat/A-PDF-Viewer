@@ -11,15 +11,17 @@ use super::{
     render::{self, PageCache},
 };
 
-/// A single text glyph's box on a page, in page fractions (0..=1, origin at
-/// the top-left - the same space highlights use). Empty for pages without a
-/// text layer (scanned documents).
-#[derive(Clone, Copy, Debug)]
+/// A single text glyph on a page, in page fractions (0..=1, origin at the
+/// top-left, the same space highlights use). Pages without a text layer
+/// (scanned documents) yield an empty list.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CharBox {
     pub x0: f32,
     pub y0: f32,
     pub x1: f32,
     pub y1: f32,
+    /// The glyph's character, used to reconstruct selected text.
+    pub ch: char,
 }
 
 /// Geometry of one page, in PDF points (1 pt = 1/72").
@@ -89,9 +91,6 @@ impl Document {
     }
 
     /// The file this document was opened from.
-    // Part of the document API surface for upcoming features (recent files,
-    // reveal-in-file-manager, reload-on-change); see the README roadmap.
-    #[allow(dead_code)]
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -157,7 +156,12 @@ impl Document {
             let Ok(glyph) = chars.get(char_index) else {
                 continue;
             };
-            if glyph.unicode_char().is_none_or(|c| c.is_whitespace()) {
+            // Control characters carry no useful geometry; regular spaces
+            // are kept so copied selections preserve word gaps.
+            let Some(ch) = glyph.unicode_char() else {
+                continue;
+            };
+            if ch.is_control() {
                 continue;
             }
             let Ok(bounds) = glyph.loose_bounds() else {
@@ -178,6 +182,7 @@ impl Document {
                 y0: y0.clamp(0.0, 1.0),
                 x1: x1.clamp(0.0, 1.0),
                 y1: y1.clamp(0.0, 1.0),
+                ch,
             });
         }
         Ok(boxes)

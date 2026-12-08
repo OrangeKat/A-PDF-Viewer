@@ -249,3 +249,64 @@ fn parse_inlines(text: &str, base: usize, out: &mut Vec<Inline>) {
 
     flush(out, base, plain, bytes.len());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn styles(line: &Line) -> Vec<InlineStyle> {
+        line.inlines.iter().map(|inline| inline.style).collect()
+    }
+
+    #[test]
+    fn parses_headings_and_fades_the_marker() {
+        let line = parse_line("## Chapter");
+        assert_eq!(line.kind, BlockKind::Heading { level: 2 });
+        assert_eq!(line.inlines[0].style, InlineStyle::Marker);
+        assert!(line.inlines.iter().any(|i| i.style == InlineStyle::Normal));
+        assert!((line.size_scale() - 1.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parses_bullets_and_quotes() {
+        assert_eq!(parse_line("- item").kind, BlockKind::Bullet);
+        assert_eq!(parse_line("* item").kind, BlockKind::Bullet);
+        assert_eq!(parse_line("> quoted").kind, BlockKind::Quote);
+        assert_eq!(parse_line("plain").kind, BlockKind::Normal);
+    }
+
+    #[test]
+    fn inline_styles_tile_the_line_exactly() {
+        let line = parse_line("a **bold** and `code` tail");
+        let mut cursor = 0;
+        for inline in &line.inlines {
+            assert_eq!(inline.start, cursor, "spans must be contiguous");
+            assert!(inline.end >= inline.start);
+            cursor = inline.end;
+        }
+        assert_eq!(cursor, "a **bold** and `code` tail".len());
+        assert!(line.inlines.iter().any(|i| i.style == InlineStyle::Bold));
+        assert!(line.inlines.iter().any(|i| i.style == InlineStyle::Code));
+    }
+
+    #[test]
+    fn unterminated_markers_stay_plain_text() {
+        let line = parse_line("**open");
+        assert_eq!(styles(&line), vec![InlineStyle::Normal]);
+    }
+
+    #[test]
+    fn document_keeps_a_trailing_empty_line() {
+        let lines = parse_document("one\ntwo\n");
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[2].kind, BlockKind::Normal);
+    }
+
+    #[test]
+    fn fenced_code_is_marked_line_by_line() {
+        let lines = parse_document("```\nlet x = 1;\n```\n");
+        assert_eq!(lines[0].kind, BlockKind::Fence);
+        assert_eq!(lines[1].kind, BlockKind::Code);
+        assert_eq!(lines[2].kind, BlockKind::Fence);
+    }
+}

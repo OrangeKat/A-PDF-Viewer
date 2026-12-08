@@ -12,7 +12,12 @@ use gpui::{
     MouseButton, Pixels, canvas, div, img, prelude::*, px,
 };
 
-use crate::{highlight::HighlightRect, pdf::Document, theme::Theme, viewer::PdfViewer};
+use crate::{
+    highlight::HighlightRect,
+    pdf::Document,
+    theme::{self, Theme},
+    viewer::PdfViewer,
+};
 
 /// Bounds of each page as laid out in the *current window*, updated every
 /// paint. Shared between the viewer and its page elements.
@@ -22,11 +27,13 @@ pub type PageBoundsMap = Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>;
 pub struct PagePaint {
     /// Committed highlights for this page.
     pub highlights: Vec<HighlightRect>,
+    /// Selected text, as per-line quads in page fractions.
+    pub selection: Vec<(f32, f32, f32, f32)>,
     /// The in-progress drag preview (text-snapped quads, or one free rect).
     pub preview: Vec<HighlightRect>,
     /// Where to record this page's bounds (interactive windows only).
     pub bounds_sink: Option<PageBoundsMap>,
-    /// Cursor to show over the page (I-beam over text while highlighting).
+    /// Cursor to show over the page (I-beam over text, crosshair elsewhere).
     pub cursor: CursorStyle,
 }
 
@@ -130,8 +137,10 @@ fn render_page(
                 .child(canvas_overlay(
                     index,
                     &paint.highlights,
+                    &paint.selection,
                     &paint.preview,
                     paint.bounds_sink.clone(),
+                    theme,
                 ))
                 .into_any_element()
         }
@@ -139,16 +148,20 @@ fn render_page(
     }
 }
 
-/// The absolute overlay: paints highlight quads over the page and records
-/// the page's on-screen bounds for mouse hit-testing.
+/// The absolute overlay: paints selections and highlight quads over the page
+/// and records the page's on-screen bounds for mouse hit-testing.
 fn canvas_overlay(
     index: usize,
-    quads: &[HighlightRect],
+    highlights: &[HighlightRect],
+    selection: &[(f32, f32, f32, f32)],
     preview: &[HighlightRect],
     bounds_sink: Option<PageBoundsMap>,
+    theme: &Theme,
 ) -> impl IntoElement {
-    let mut all: Vec<HighlightRect> = quads.to_vec();
+    let mut all: Vec<HighlightRect> = highlights.to_vec();
     all.extend_from_slice(preview);
+    let selection = selection.to_vec();
+    let selection_color = theme::translucent(theme.accent, theme::SELECTION_ALPHA);
 
     canvas(
         move |bounds, _window, _cx| bounds,
@@ -158,6 +171,20 @@ fn canvas_overlay(
             }
             for quad in &all {
                 window.paint_quad(quad.quad_in(&bounds));
+            }
+            // Selections sit above highlights so they stay legible.
+            for &(x0, y0, x1, y1) in &selection {
+                let quad = gpui::Bounds::new(
+                    gpui::point(
+                        bounds.left() + x0 * bounds.size.width,
+                        bounds.top() + y0 * bounds.size.height,
+                    ),
+                    gpui::size(
+                        (x1 - x0) * bounds.size.width,
+                        (y1 - y0) * bounds.size.height,
+                    ),
+                );
+                window.paint_quad(gpui::fill(quad, selection_color));
             }
         },
     )

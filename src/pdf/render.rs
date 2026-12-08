@@ -110,3 +110,58 @@ pub fn page_to_image(pdf: &PdfDocument<'_>, page: usize, width_px: i32) -> Resul
 
     Ok(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image() -> Arc<RenderImage> {
+        Arc::new(RenderImage::new(vec![image::Frame::new(
+            image::RgbaImage::new(1, 1),
+        )]))
+    }
+
+    #[test]
+    fn cache_distinguishes_page_and_width() {
+        let mut cache = PageCache::new(4);
+        let first = image();
+        cache.insert(0, 800, first.clone());
+        assert!(cache.get(0, 800).is_some_and(|hit| Arc::ptr_eq(&hit, &first)));
+        assert!(cache.get(0, 900).is_none());
+        assert!(cache.get(1, 800).is_none());
+    }
+
+    #[test]
+    fn cache_evicts_the_oldest_entry() {
+        let mut cache = PageCache::new(2);
+        cache.insert(0, 800, image());
+        cache.insert(1, 800, image());
+        cache.insert(2, 800, image());
+
+        assert!(cache.get(0, 800).is_none(), "oldest entry is evicted");
+        assert!(cache.get(1, 800).is_some());
+        assert!(cache.get(2, 800).is_some());
+    }
+
+    #[test]
+    fn replacing_a_key_keeps_its_fifo_position() {
+        let mut cache = PageCache::new(2);
+        cache.insert(0, 800, image());
+        cache.insert(1, 800, image());
+        // Replacing page 0 does not make it newly inserted: it is still the
+        // oldest entry and is evicted first.
+        cache.insert(0, 800, image());
+        cache.insert(2, 800, image());
+
+        assert!(cache.get(0, 800).is_none());
+        assert!(cache.get(1, 800).is_some());
+        assert!(cache.get(2, 800).is_some());
+    }
+
+    #[test]
+    fn capacity_is_at_least_one() {
+        let mut cache = PageCache::new(0);
+        cache.insert(0, 800, image());
+        assert!(cache.get(0, 800).is_some());
+    }
+}

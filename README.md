@@ -17,9 +17,10 @@
   </a>
 </p>
 
-**What works:** open and render PDFs, smooth scrolling, zoom, a highlighter
-with a color picker, a markdown notes pane beside the document, and a
-presentation window for screen sharing. See the keybinding table below.
+**What works:** open and render PDFs, smooth scrolling, zoom, text selection
+and copying, a highlighter with a color picker, a markdown notes pane beside
+the document, true fullscreen, and a presentation window for screen sharing.
+See the keybinding table below.
 
 ## Install on Windows
 
@@ -43,6 +44,11 @@ bundled `libs\pdfium.dll` is found).
 
 ## Features
 
+- **Text selection**: in Select mode, drag across a page to select text; the
+  selection snaps to glyphs and paints one translucent band per line, with
+  the I-beam cursor over text. `Ctrl+C` copies it to the clipboard, `Ctrl+A`
+  selects the page in view, and `Esc` clears the selection. This works from
+  the PDF's text layer, so scanned pages without OCR select nothing.
 - **Highlighter**: press `h` (or click the toolbar) and drag over text: the
   selection snaps to the glyphs between the drag endpoints and merges into
   one translucent quad per line, the way Firefox's PDF viewer highlights
@@ -57,15 +63,19 @@ bundled `libs\pdfium.dll` is found).
   It styles headings, lists, quotes, code fences, `**bold**`, `*italic*` and
   `` `code` `` as you type, and autosaves to a sidecar file next to the PDF
   (`thing.pdf.notes.md`), loading it back on open.
-- **Presentation mode**: `F5` opens a second window showing one full page
-  at a time, like a slide deck (fit to the window, never a partial scroll).
-  Scrolling, paging or the mouse wheel in either window moves the audience
-  view page by page. Screen-share *that window* in your meeting app while
-  you keep the main window - notes included - for yourself. `Esc` closes it.
+- **Presentation mode**: `F5` opens a second, fullscreen window showing one
+  full page at a time, like a slide deck (fit to the screen, never a partial
+  scroll). Scrolling, paging or the mouse wheel in either window moves the
+  audience view page by page. Screen-share *that window* in your meeting app
+  while you keep the main window - notes included - for yourself. `F11`
+  toggles windowed/fullscreen there; `Esc` closes it.
+- **Fullscreen**: `F11` gives the page the whole monitor, hiding the titlebar
+  and toolbar; `F11` or `Esc` restores the chrome. The maximize button (or a
+  double click on the titlebar) maximizes and restores the window normally.
 - **Themed chrome**: on Windows/macOS the titlebar is app-drawn and blends
   with the theme (drag, double-click to maximize/restore, window controls),
-  and the page view uses a slim custom scrollbar. The default palette is
-  Zed's **One Dark**.
+  and the page view uses a slim custom scrollbar. The palette is
+  **Catppuccin Mocha**.
 
 Tip: `apv --demo file.pdf` seeds sample highlights, notes, the split
 pane and the presentation window so you can see everything at once.
@@ -81,9 +91,12 @@ src/
 ├── presentation.rs   The audience-facing presentation window
 ├── highlight.rs      Highlight annotation model (page-fraction rects)
 ├── update.rs         Self-updates: manifest, download, swap, restart
-├── toolbar.rs        Top bar: tools, swatches, page/zoom, pane controls
-├── page.rs           One page: image + highlight overlay + mouse wiring
-├── theme.rs          Colors and shared styling knobs
+├── toolbar.rs        Tools, swatches, page/zoom readouts
+├── titlebar.rs       Custom titlebar and window controls
+├── selection.rs      Text selection over the glyph layer
+├── scrollbar.rs      Custom scrollbar thumb geometry
+├── page.rs           One page: image + overlays + mouse wiring
+├── theme.rs          Catppuccin Mocha palette and styling constants
 └── pdf/
     ├── mod.rs        Module map
     ├── pdfium.rs     Native library discovery + process-wide init
@@ -155,6 +168,15 @@ driver; everything else - X11 client, text stack, font discovery - is pure
 Rust. On Wayland, gpui runs natively; if your compositor speaks a protocol
 version its client rejects (`UnsupportedVersion` panic), unset
 `WAYLAND_DISPLAY` to fall back to X11/XWayland.
+
+## Testing
+
+`cargo test` runs the pure-logic suite; no display server or PDF file is
+needed. It covers text-selection geometry and text reconstruction, highlight
+rect math, page layout and visible page ranges, scrollbar thumb geometry,
+version comparison and manifest parsing, and the markdown parser. These
+double as regression tests for behavior that is easy to break while moving
+code around (selection snapping, overlap replacement, scroll math).
 
 ## Self-updates (no reinstall)
 
@@ -302,10 +324,13 @@ notes editor; modifier keys work everywhere.
 | `h`                            | Toggle the highlighter          |
 | *drag on page* / *right-click* | lay down / erase a highlight    |
 | `Ctrl+Z` / `Ctrl+Shift+Z`      | Undo / redo highlight edits     |
-| `Esc`                          | Cancel drag, back to select     |
+| *drag in select mode*          | Select text                     |
+| `Ctrl+C` / `Ctrl+A`            | Copy selection / select page    |
+| `Esc`                          | Cancel, clear selection, select |
 | `Ctrl+N`                       | Toggle the notes pane           |
 | `Ctrl+S`                       | Save notes now                  |
 | `F5`                           | Open presentation window        |
+| `F11`                          | Toggle fullscreen               |
 | `Ctrl+Shift+U`                 | Check for updates               |
 | `Ctrl+Q`                       | Quit                            |
 

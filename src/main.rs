@@ -20,9 +20,12 @@
 //! | [`highlight`]    | Highlight annotation model                                |
 //! | [`markdown`]     | Tiny markdown model used to style notes live              |
 //! | [`update`]       | Self-updates: manifest, download, swap, restart            |
-//! | [`toolbar`]      | The top bar (tools, swatches, position, zoom)             |
-//! | [`page`]         | A single page: image + highlight overlay + mouse wiring   |
-//! | [`theme`]        | Colors and shared styling knobs                            |
+//! | [`toolbar`]      | Tools, swatches, position, zoom readouts                  |
+//! | [`titlebar`]     | The custom titlebar and window controls                   |
+//! | [`selection`]    | Text selection over the glyph layer                       |
+//! | [`scrollbar`]    | Custom scrollbar thumb geometry                           |
+//! | [`page`]         | A single page: image, overlays, mouse wiring              |
+//! | [`theme`]        | Catppuccin Mocha palette and styling constants            |
 //!
 //! Entry point: see [`main`].
 
@@ -32,7 +35,10 @@ mod notes;
 mod page;
 mod pdf;
 mod presentation;
+mod scrollbar;
+mod selection;
 mod theme;
+mod titlebar;
 mod toolbar;
 mod update;
 mod viewer;
