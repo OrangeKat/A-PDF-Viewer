@@ -26,8 +26,8 @@ pub struct PagePaint {
     pub preview: Vec<HighlightRect>,
     /// Where to record this page's bounds (interactive windows only).
     pub bounds_sink: Option<PageBoundsMap>,
-    /// Whether the highlighter tool is active (drives the cursor).
-    pub highlighting: bool,
+    /// Cursor to show over the page (I-beam over text while highlighting).
+    pub cursor: CursorStyle,
 }
 
 /// A non-interactive page (the presentation window).
@@ -50,11 +50,7 @@ pub fn interactive_page(
     cx: &mut Context<PdfViewer>,
     theme: &Theme,
 ) -> AnyElement {
-    let cursor = if paint.highlighting {
-        CursorStyle::Crosshair
-    } else {
-        CursorStyle::Arrow
-    };
+    let cursor = paint.cursor;
 
     let mouse = MouseHandlers {
         left_down: Box::new(cx.listener(
@@ -68,8 +64,8 @@ pub fn interactive_page(
             },
         )),
         on_move: Box::new(cx.listener(
-            move |viewer: &mut PdfViewer, event: &MouseMoveEvent, _window, cx| {
-                viewer.page_mouse_move(event, cx)
+            move |viewer: &mut PdfViewer, event: &MouseMoveEvent, window, cx| {
+                viewer.page_mouse_move(index, event, window, cx)
             },
         )),
         left_up: Box::new(cx.listener(

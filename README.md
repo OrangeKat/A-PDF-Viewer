@@ -296,6 +296,7 @@ notes editor; modifier keys work everywhere.
 | `Ctrl+0`                       | Reset zoom                      |
 | `h`                            | Toggle the highlighter          |
 | *drag on page* / *right-click* | lay down / erase a highlight    |
+| `Ctrl+Z` / `Ctrl+Shift+Z`      | Undo / redo highlight edits     |
 | `Esc`                          | Cancel drag, back to select     |
 | `Ctrl+N`                       | Toggle the notes pane           |
 | `Ctrl+S`                       | Save notes now                  |
@@ -327,7 +328,7 @@ Roughly in the order they'd pay off:
   (e.g. minisign) so hostile channels can't ship binaries.
 - **Ctrl+wheel zoom**, **file drops**, **password-protected files**,
   **document outline/bookmarks**, **text search** (pdfium-render exposes
-  page text), **recent files / tabs**, and an **undo stack** for highlights.
+  page text), and **recent files / tabs**.
 
 ## License
 

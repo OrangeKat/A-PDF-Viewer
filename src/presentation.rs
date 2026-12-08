@@ -123,7 +123,7 @@ impl Render for PresentationView {
                         highlights: PdfViewer::highlights_for(&viewer.all_highlights(), index),
                         preview: Vec::new(),
                         bounds_sink: None, // read-only window: never record bounds
-                        highlighting: false,
+                        cursor: gpui::CursorStyle::Arrow,
                     };
                     div()
                         .size_full()

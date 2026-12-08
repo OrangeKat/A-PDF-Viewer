@@ -9,9 +9,10 @@
 use std::{cell::RefCell, collections::HashMap, path::{Path, PathBuf}, rc::Rc};
 
 use gpui::{
-    App, AsyncApp, Context, Entity, FocusHandle, Focusable, KeyBinding, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, Rgba, Render, ScrollHandle,
-    ScrollWheelEvent, WeakEntity, Window, WindowHandle, actions, div, point, prelude::*, px,
+    App, AsyncApp, Context, CursorStyle, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, Rgba, Render,
+    ScrollHandle, ScrollWheelEvent, WeakEntity, Window, WindowHandle, actions, div, point,
+    prelude::*, px,
 };
 
 use crate::{
@@ -43,6 +44,8 @@ actions!(
         Present,
         SaveNotes,
         CheckForUpdates,
+        Undo,
+        Redo,
         Quit,
     ]
 );
@@ -111,6 +114,13 @@ struct ScrollbarDrag {
     start_scrolled: f32,
 }
 
+/// One undoable highlight change: quads added and/or replaced.
+#[derive(Clone)]
+struct HighlightEdit {
+    added: Vec<HighlightRect>,
+    removed: Vec<HighlightRect>,
+}
+
 /// The root view. Owns everything the user interacts with.
 pub struct PdfViewer {
     focus_handle: FocusHandle,
@@ -137,6 +147,11 @@ pub struct PdfViewer {
     scrollbar_drag: Option<ScrollbarDrag>,
     /// Next annotation group id (quads from one drag share it).
     next_group: u32,
+    /// Undo/redo stacks for highlight edits.
+    history: Vec<HighlightEdit>,
+    redo_stack: Vec<HighlightEdit>,
+    /// Page under the pointer whose text the cursor is over (I-beam).
+    hover_text_page: Option<usize>,
 }
 
 impl PdfViewer {
@@ -162,6 +177,9 @@ impl PdfViewer {
             update_status: None,
             scrollbar_drag: None,
             next_group: 1,
+            history: Vec::new(),
+            redo_stack: Vec::new(),
+            hover_text_page: None,
         }
     }
 
@@ -209,6 +227,9 @@ impl PdfViewer {
             KeyBinding::new("home", FirstPage, Some(P)),
             KeyBinding::new("shift-g", LastPage, Some(P)),
             KeyBinding::new("end", LastPage, Some(P)),
+            KeyBinding::new("ctrl-z", Undo, Some(P)),
+            KeyBinding::new("ctrl-shift-z", Redo, Some(P)),
+            KeyBinding::new("ctrl-y", Redo, Some(P)),
         ]);
         // Quit works from anywhere (no context), like a proper app action.
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -227,26 +248,28 @@ impl PdfViewer {
         self.notes_open = true;
         self.notes.update(cx, |notes, cx| notes.load_demo(cx));
         if let Some(doc) = self.document.as_ref() {
-            // A text-snapped highlight, through the same code path a mouse
-            // drag uses: find the title line from the extracted glyphs and
-            // drag across it.
-            let mut highlights = Vec::new();
-            if let Some((start, end)) = demo_text_drag(doc, 0) {
-                highlights.extend(drag_quads(
-                    doc,
-                    0,
-                    start,
-                    end,
-                    theme::highlight_colors()[0],
-                    1,
-                ));
+            // Seed through the real commit path: first a text-snapped
+            // highlight over the title line, then an overlapping one in
+            // another color (which replaces the first), plus a free rect on
+            // the next page. This also makes Ctrl+Z demonstrable.
+            let colors = theme::highlight_colors();
+            let drag = demo_text_drag(doc, 0);
+            let yellow = drag
+                .map(|(start, end)| drag_quads(doc, 0, start, end, colors[0], 1))
+                .unwrap_or_default();
+            let green = drag
+                .map(|(start, end)| drag_quads(doc, 0, start, end, colors[1], 2))
+                .unwrap_or_default();
+            let free_rect = HighlightRect::new(1, 0.30, 0.50, 0.80, 0.62, colors[3]).with_group(3);
+
+            if !yellow.is_empty() {
+                self.commit_quads(0, yellow);
+                if !green.is_empty() {
+                    self.commit_quads(0, green);
+                }
+                self.commit_quads(1, vec![free_rect]);
+                self.next_group = 4;
             }
-            highlights.push(
-                HighlightRect::new(1, 0.30, 0.50, 0.80, 0.62, theme::highlight_colors()[3])
-                    .with_group(2),
-            );
-            self.highlights = highlights;
-            self.next_group = 3;
         }
         cx.notify();
     }
@@ -458,19 +481,43 @@ impl PdfViewer {
 
     pub(crate) fn page_mouse_move(
         &mut self,
+        index: usize,
         event: &MouseMoveEvent,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(page) = self.drag.as_ref().map(|drag| drag.page) else {
+        if self.drag.is_some() {
+            let Some((x, y)) = self
+                .drag
+                .as_ref()
+                .map(|drag| drag.page)
+                .and_then(|page| self.page_point(page, &event.position))
+            else {
+                return;
+            };
+            if let Some(drag) = self.drag.as_mut() {
+                drag.current = (x, y);
+            }
+            cx.notify();
             return;
-        };
-        let Some((x, y)) = self.page_point(page, &event.position) else {
-            return;
-        };
-        if let Some(drag) = self.drag.as_mut() {
-            drag.current = (x, y);
         }
-        cx.notify();
+
+        // Hover cursor: an I-beam over text while the highlighter is armed,
+        // a crosshair elsewhere, so it reads like text selection.
+        let over_text = self.tool == Tool::Highlighter
+            && self
+                .page_point(index, &event.position)
+                .map(|point| {
+                    self.document
+                        .as_ref()
+                        .is_some_and(|doc| point_hits_text(doc, index, point))
+                })
+                .unwrap_or(false);
+        let hover = if over_text { Some(index) } else { None };
+        if self.hover_text_page != hover {
+            self.hover_text_page = hover;
+            cx.notify();
+        }
     }
 
     pub(crate) fn page_mouse_up(&mut self, cx: &mut Context<Self>) {
@@ -479,19 +526,37 @@ impl PdfViewer {
         };
         let group = self.next_group;
         self.next_group = self.next_group.wrapping_add(1);
-        if let Some(doc) = self.document.as_ref() {
-            // TODO: undo stack (ctrl-z) and persistence alongside the notes
-            // sidecar; see the README roadmap.
-            self.highlights.extend(drag_quads(
-                doc,
-                drag.page,
-                drag.start,
-                drag.current,
-                self.highlight_color,
-                group,
-            ));
+        let Some(doc) = self.document.as_ref() else {
+            return;
+        };
+        let quads = drag_quads(
+            doc,
+            drag.page,
+            drag.start,
+            drag.current,
+            self.highlight_color,
+            group,
+        );
+        if quads.is_empty() {
+            return;
         }
+        self.commit_quads(drag.page, quads);
         cx.notify();
+    }
+
+    /// Commits a drag's quads as one undoable annotation. Highlights replace
+    /// what is underneath instead of stacking: existing quads that
+    /// substantially overlap the new ones are dropped.
+    fn commit_quads(&mut self, page: usize, quads: Vec<HighlightRect>) {
+        let replaced = self.overlapping_quads(page, &quads);
+        if !replaced.is_empty() {
+            self.highlights.retain(|h| !replaced.contains(h));
+        }
+        self.highlights.extend(quads.iter().copied());
+        self.record_edit(HighlightEdit {
+            added: quads,
+            removed: replaced,
+        });
     }
 
     /// Right-click near a highlight erases the topmost one on that page.
@@ -504,20 +569,84 @@ impl PdfViewer {
         let Some((x, y)) = self.page_point(index, &event.position) else {
             return;
         };
-        if let Some(position) = self
+        let Some(position) = self
             .highlights
             .iter()
             .rposition(|h| h.page == index && h.contains(x, y, 0.01))
-        {
-            let group = self.highlights[position].group;
-            if group != 0 {
-                // One drag = one annotation: erase all of its quads.
-                self.highlights.retain(|h| h.group != group);
-            } else {
-                self.highlights.remove(position);
-            }
-            cx.notify();
+        else {
+            return;
+        };
+        let group = self.highlights[position].group;
+        // One drag = one annotation: erase all of its quads.
+        let removed: Vec<HighlightRect> = if group != 0 {
+            self.highlights
+                .iter()
+                .filter(|h| h.group == group)
+                .copied()
+                .collect()
+        } else {
+            vec![self.highlights[position]]
+        };
+        self.highlights.retain(|h| !removed.contains(h));
+        self.record_edit(HighlightEdit {
+            added: Vec::new(),
+            removed,
+        });
+        cx.notify();
+    }
+
+    // -- Undo / redo -----------------------------------------------------------
+
+    /// Quads that a new highlight meaningfully overlaps (so they are
+    /// replaced, never stacked).
+    fn overlapping_quads(&self, page: usize, new_quads: &[HighlightRect]) -> Vec<HighlightRect> {
+        self.highlights
+            .iter()
+            .filter(|existing| {
+                existing.page == page
+                    && new_quads
+                        .iter()
+                        .any(|new_quad| quads_overlap_significantly(existing, new_quad))
+            })
+            .copied()
+            .collect()
+    }
+
+    fn record_edit(&mut self, edit: HighlightEdit) {
+        self.history.push(edit);
+        self.redo_stack.clear();
+    }
+
+    /// Applies an edit forward: removes what it removed, adds what it added.
+    fn apply_edit(&mut self, edit: &HighlightEdit) {
+        if !edit.removed.is_empty() {
+            self.highlights.retain(|h| !edit.removed.contains(h));
         }
+        self.highlights.extend(edit.added.iter().copied());
+    }
+
+    fn undo(&mut self, _: &Undo, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.history.pop() else {
+            return;
+        };
+        // Undo applies the opposite of the edit, and redo re-applies the
+        // edit itself.
+        let inverse = HighlightEdit {
+            added: edit.removed.clone(),
+            removed: edit.added.clone(),
+        };
+        self.apply_edit(&inverse);
+        self.redo_stack.push(edit);
+        cx.notify();
+    }
+
+    fn redo(&mut self, _: &Redo, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.redo_stack.pop() else {
+            return;
+        };
+        self.apply_edit(&edit);
+        self.history.push(edit);
+        cx.notify();
     }
 
     /// Passive wheel observer: lets the presentation window follow the
@@ -1058,6 +1187,27 @@ fn box_distance(point: (f32, f32), glyph: &CharBox) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
+/// True when a page point is close enough to a glyph that the highlighter
+/// would snap to it (drives the I-beam cursor).
+fn point_hits_text(doc: &Document, index: usize, point: (f32, f32)) -> bool {
+    doc.page_char_boxes(index)
+        .iter()
+        .any(|glyph| box_distance(point, glyph) <= TEXT_SNAP_RADIUS)
+}
+
+/// Whether two quads overlap enough that painting the second should replace
+/// the first (small overlaps from marker padding do not count).
+fn quads_overlap_significantly(a: &HighlightRect, b: &HighlightRect) -> bool {
+    let overlap_x = a.x1.min(b.x1) - a.x0.max(b.x0);
+    let overlap_y = a.y1.min(b.y1) - a.y0.max(b.y0);
+    if overlap_x <= 0.0 || overlap_y <= 0.0 {
+        return false;
+    }
+    let overlap_area = overlap_x * overlap_y;
+    let smaller = a.area().min(b.area()).max(f32::EPSILON);
+    overlap_area > smaller * 0.25
+}
+
 /// Drag endpoints across the most prominent (tallest) text line of a page,
 /// used to seed a demo highlight on any document with a text layer.
 fn demo_text_drag(doc: &Document, index: usize) -> Option<((f32, f32), (f32, f32))> {
@@ -1152,11 +1302,20 @@ impl Render for PdfViewer {
                                 )
                             })
                             .unwrap_or_default();
+                        let cursor = if !highlighting {
+                            CursorStyle::Arrow
+                        } else if self.hover_text_page == Some(index) {
+                            // I-beam over text reads as "select text", like
+                            // Firefox; the crosshair elsewhere says "drag".
+                            CursorStyle::IBeam
+                        } else {
+                            CursorStyle::Crosshair
+                        };
                         Some(PagePaint {
                             highlights,
                             preview,
                             bounds_sink: Some(self.page_bounds.clone()),
-                            highlighting,
+                            cursor,
                         })
                     } else {
                         None
@@ -1222,7 +1381,9 @@ impl Render for PdfViewer {
             .on_action(cx.listener(Self::toggle_notes))
             .on_action(cx.listener(Self::save_notes))
             .on_action(cx.listener(Self::present))
-            .on_action(cx.listener(Self::check_for_updates));
+            .on_action(cx.listener(Self::check_for_updates))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo));
         if CUSTOM_TITLEBAR {
             // One seamless bar: title, every tool, window buttons.
             root = root.child(self.titlebar_row(
