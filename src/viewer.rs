@@ -585,14 +585,7 @@ impl PdfViewer {
     /// Checks the update channel; if a newer build is published, downloads
     /// it, swaps it in, and restarts into it. `Ctrl+Shift+U`.
     fn check_for_updates(&mut self, _: &CheckForUpdates, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(url) = update::manifest_url() else {
-            self.update_status = Some(format!(
-                "no update channel: set ${}",
-                update::UPDATE_URL_ENV
-            ));
-            cx.notify();
-            return;
-        };
+        let url = update::manifest_url();
 
         self.update_status = Some("checking for updates…".into());
         cx.notify();

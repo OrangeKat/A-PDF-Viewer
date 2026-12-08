@@ -148,18 +148,26 @@ version its client rejects (`UnsupportedVersion` panic), unset
 ## Self-updates (no reinstall)
 
 The app updates itself in place: check the channel, download, verify,
-swap, restart. Point it at an update channel with:
+swap, restart. It watches this project's GitHub releases by default —
+press `Ctrl+Shift+U` and it compares against
+`releases/latest/download/update-manifest.json`. If a newer version is
+published, the app downloads it, checks its sha256 (if the manifest lists
+one), moves it over the running executable — a running binary can always
+be renamed, so this needs no install step — and relaunches into the new
+version, which cleans up its own `.old` leftover on startup. The toolbar
+shows what's happening.
+
+To use a **different** channel (a fork, a mirror, or a local `file://`
+manifest), set `PDF_VIEWER_UPDATE_URL`:
 
 ```sh
 export PDF_VIEWER_UPDATE_URL=https://example.com/updates/manifest.json
-# or file:///path/to/manifest.json for local channels
 ```
 
-and press `Ctrl+Shift+U`. If a newer version is published there, the app
-downloads it, checks its sha256 (if the manifest lists one), moves it over
-the running executable — a running binary can always be renamed, so this
-needs no install step — and relaunches into the new version, which cleans
-up its own `.old` leftover on startup. The toolbar shows what's happening.
+On Windows, `setx PDF_VIEWER_UPDATE_URL "…"` persists it, but note that
+already-running processes — Explorer included — keep their old
+environment until you sign out and back in; a freshly opened terminal
+inherits it immediately.
 
 The manifest format (all fields of `downloads`/`sha256` are keyed by
 platform):

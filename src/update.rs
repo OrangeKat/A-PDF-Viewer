@@ -27,8 +27,14 @@ use anyhow::{anyhow, bail, Context as _, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-/// Environment variable holding the update manifest URL.
+/// Environment variable that overrides the update channel.
 pub const UPDATE_URL_ENV: &str = "PDF_VIEWER_UPDATE_URL";
+
+/// Default update channel: this project's GitHub release manifest. Updates
+/// work out of the box; the env var only overrides it (a fork, a mirror, or
+/// a local `file://` manifest for testing).
+pub const DEFAULT_MANIFEST_URL: &str =
+    "https://github.com/OrangeKat/A-PDF-Viewer/releases/latest/download/update-manifest.json";
 
 /// Our version, computed at build time from git (see `build.rs`):
 /// `[latest major tag].[merges since it].[commits since it]`.
@@ -78,9 +84,13 @@ pub struct StagedUpdate {
     pub exe_path: PathBuf,
 }
 
-/// The manifest URL, if an update channel is configured.
-pub fn manifest_url() -> Option<String> {
-    std::env::var(UPDATE_URL_ENV).ok().filter(|url| !url.is_empty())
+/// The manifest URL: `$PDF_VIEWER_UPDATE_URL` if set, else the built-in
+/// default channel.
+pub fn manifest_url() -> String {
+    std::env::var(UPDATE_URL_ENV)
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| DEFAULT_MANIFEST_URL.to_string())
 }
 
 /// Checks the channel and, if a newer version exists, downloads, verifies
