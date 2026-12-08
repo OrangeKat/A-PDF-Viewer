@@ -2,7 +2,7 @@
 //!
 //! Coordinates are stored as fractions of the page box (0..=1, origin at the
 //! top-left) so highlights survive zooming and window resizing. They are kept
-//! in app state, not written into the PDF — see the README for the export
+//! in app state, not written into the PDF - see the README for the export
 //! roadmap.
 
 use gpui::{Bounds, PaintQuad, Pixels, Rgba, fill, point, size};

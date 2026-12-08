@@ -2,7 +2,7 @@
   <img src="assets/icon.svg" width="112" height="112" alt="APV icon"/>
 </p>
 
-<h1 align="center">APV — a pdf viewer</h1>
+<h1 align="center">APV - a pdf viewer</h1>
 
 <p align="center">
   Minimal, fast, keyboard-first. Built with
@@ -27,13 +27,13 @@ Download the latest `apv-setup-<version>-windows-x64.exe` from
 [Releases](https://github.com/OrangeKat/A-PDF-Viewer/releases) and run it.
 The installer:
 
-- installs **per-user** — `%LOCALAPPDATA%\Programs\APV`, no admin prompt;
+- installs **per-user**: `%LOCALAPPDATA%\Programs\APV`, no admin prompt;
 - adds a Start-menu shortcut (optional desktop icon, optional `.pdf`
   association);
 - registers a normal uninstaller (Settings → Apps).
 
 Because the install folder is user-writable, `Ctrl+Shift+U` in the app
-swaps in new versions **in place** — you never re-run the installer to
+swaps in new versions **in place**: you never re-run the installer to
 update (running a newer setup later also upgrades cleanly). Nothing is
 written to the registry outside the standard uninstall/association keys.
 
@@ -43,23 +43,23 @@ bundled `libs\pdfium.dll` is found).
 
 ## Features
 
-- **Highlighter** — press `h` (or click the toolbar) and drag over text: the
+- **Highlighter**: press `h` (or click the toolbar) and drag over text: the
   selection snaps to the glyphs between the drag endpoints and merges into
   one translucent quad per line, the way Firefox's PDF viewer highlights
-  (dragging over non-text — e.g. a scanned page — falls back to a free
+  (dragging over non-text - e.g. a scanned page - falls back to a free
   rectangle). Quads from one drag erase together on right-click; `Esc`
   returns to the select tool. Highlights are app-level annotations (kept in
   memory, not written into the PDF file).
-- **Notes pane** — `Ctrl+N` toggles a markdown editor beside the document.
+- **Notes pane**: `Ctrl+N` toggles a markdown editor beside the document.
   It styles headings, lists, quotes, code fences, `**bold**`, `*italic*` and
   `` `code` `` as you type, and autosaves to a sidecar file next to the PDF
   (`thing.pdf.notes.md`), loading it back on open.
-- **Presentation mode** — `F5` opens a second window showing one full page
+- **Presentation mode**: `F5` opens a second window showing one full page
   at a time, like a slide deck (fit to the window, never a partial scroll).
   Scrolling, paging or the mouse wheel in either window moves the audience
   view page by page. Screen-share *that window* in your meeting app while
-  you keep the main window — notes included — for yourself. `Esc` closes it.
-- **Themed chrome** — on Windows/macOS the titlebar is app-drawn and blends
+  you keep the main window - notes included - for yourself. `Esc` closes it.
+- **Themed chrome**: on Windows/macOS the titlebar is app-drawn and blends
   with the theme (drag, double-click to maximize, window controls), and the
   page view uses a slim custom scrollbar.
 
@@ -109,13 +109,13 @@ pdfium-render loads the native library at **runtime**; you provide the binary:
 2. Put it in one of these places (checked in this order):
    - anywhere, via `export PDFIUM_LIBRARY_PATH=/path/to/libpdfium.so`
    - `libs/libpdfium.so` (Linux) / `libs\pdfium.dll` (Windows) /
-     `libs/libpdfium.dylib` (macOS) **next to the executable** — the layout
+     `libs/libpdfium.dylib` (macOS) **next to the executable**: the layout
      the installer and portable packages ship, independent of the working
      directory
    - `./libs/` in the working directory (the developer layout)
    - a system library path
 
-Without the library, the app still runs — you'll get a clear error instead
+Without the library, the app still runs - you'll get a clear error instead
 of pages.
 
 ## Building and running
@@ -129,14 +129,14 @@ Release builds are where "fast" starts: `cargo run --release -- file.pdf`.
 
 **Windows:** install [Rust](https://rustup.rs) plus the Visual Studio
 Build Tools (the "Desktop development with C++" workload), then `cargo run
---release -- file.pdf`. That's it — unlike Linux there are no extra system
+--release -- file.pdf`. That's it - unlike Linux there are no extra system
 libraries to install; gpui renders through Direct3D 12 and the pdfium
 binary goes in `libs\pdfium.dll` (or anywhere on `PATH`) exactly as
 documented above. `fxc.exe`, needed only to precompile gpui's shaders for
 release builds, ships with the Windows SDK that comes with the Build
 Tools. (Verified cross-compiling from Linux too: `cargo check
 --target x86_64-pc-windows-gnu` passes for the whole tree, and debug
-builds even link a runnable `.exe` — release builds from Linux still need
+builds even link a runnable `.exe` - release builds from Linux still need
 Windows' `fxc`, so use the CI workflow below for off-Windows releases.)
 
 Linux system requirements: gpui links against XCB and xkbcommon. On
@@ -147,7 +147,7 @@ sudo apt install libxcb1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-de
 ```
 
 gpui renders through `blade` (Vulkan), so you also need a working Vulkan
-driver; everything else — X11 client, text stack, font discovery — is pure
+driver; everything else - X11 client, text stack, font discovery - is pure
 Rust. On Wayland, gpui runs natively; if your compositor speaks a protocol
 version its client rejects (`UnsupportedVersion` panic), unset
 `WAYLAND_DISPLAY` to fall back to X11/XWayland.
@@ -155,12 +155,12 @@ version its client rejects (`UnsupportedVersion` panic), unset
 ## Self-updates (no reinstall)
 
 The app updates itself in place: check the channel, download, verify,
-swap, restart. It watches this project's GitHub releases by default —
+swap, restart. It watches this project's GitHub releases by default -
 press `Ctrl+Shift+U` and it compares against
 `releases/latest/download/update-manifest.json`. If a newer version is
 published, the app downloads it, checks its sha256 (if the manifest lists
-one), moves it over the running executable — a running binary can always
-be renamed, so this needs no install step — and relaunches into the new
+one), moves it over the running executable - a running binary can always
+be renamed, so this needs no install step - and relaunches into the new
 version, which cleans up its own `.old` leftover on startup. The toolbar
 shows what's happening.
 
@@ -172,7 +172,7 @@ export PDF_VIEWER_UPDATE_URL=https://example.com/updates/manifest.json
 ```
 
 On Windows, `setx PDF_VIEWER_UPDATE_URL "…"` persists it, but note that
-already-running processes — Explorer included — keep their old
+already-running processes - Explorer included - keep their old
 environment until you sign out and back in; a freshly opened terminal
 inherits it immediately.
 
@@ -192,7 +192,7 @@ platform):
 ```
 
 The intended channel is a GitHub release: tag a major release
-(`v1`, `v2`, … — see Versioning below) and the
+(`v1`, `v2`, … - see Versioning below) and the
 [release workflow](.github/workflows/release.yml) builds Windows and
 Linux artifacts, computes the hashes, and publishes `update-manifest.json`
 alongside them. Users then point at the stable URL:
@@ -203,7 +203,7 @@ export PDF_VIEWER_UPDATE_URL=https://github.com/OrangeKat/A-PDF-Viewer/releases/
 
 Downloads go through the system `curl` (HTTP/HTTPS without new native
 dependencies; Windows 10 1803+ ships it in `System32`). Current integrity
-story: HTTPS + optional sha256 — only use channels you control; signed
+story: HTTPS + optional sha256 - only use channels you control; signed
 manifests are on the roadmap.
 
 For a one-off portable install without any update channel,
@@ -219,7 +219,7 @@ Versions are derived from git, never hand-edited:
 ```
 
 **Releases are automatic**: every push to `main` builds, packages, and
-publishes a release tagged `v<computed version>` — ship a bugfix with a
+publishes a release tagged `v<computed version>` - ship a bugfix with a
 commit, and installed apps pick it up with `Ctrl+Shift+U`. Superseded
 runs are cancelled, so the newest commit is always the newest release.
 
@@ -249,7 +249,7 @@ cargo update -p libc --precise 0.2.189
 ```
 
 If a plain `cargo update` later succeeds without those pins, the ecosystem
-fixed itself — drop them.
+fixed itself - drop them.
 
 ## Architecture notes
 
@@ -258,7 +258,7 @@ A few decisions worth knowing before you dig in:
 - **Rendering is read-only.** `Document::render_page` takes `&self` (the page
   cache is interiorly mutable), because two windows render the same document
   concurrently. Relatedly, the presentation window never *updates* the
-  viewer entity from its render — gpui forbids re-entering an entity that is
+  viewer entity from its render - gpui forbids re-entering an entity that is
   mid-update, so opening that window is deferred past the current update.
 - **Key dispatch is depth-based.** The page column has its own focus handle
   and `Pages` key context; plain-letter bindings hang there so they lose to
@@ -306,24 +306,24 @@ notes editor; modifier keys work everywhere.
 Mouse wheel scrolling works out of the box (gpui's scroll container), and the
 presentation window follows your scrolling and paging. All bindings are
 declared in `viewer.rs::init` (plus `notes.rs` and `presentation.rs` for their
-own contexts) — rebind them there.
+own contexts) - rebind them there.
 
 ## Roadmap
 
 Roughly in the order they'd pay off:
 
-- **Background page rendering** — pages currently rasterize on the UI thread
+- **Background page rendering**: pages currently rasterize on the UI thread
   with a FIFO cache (`src/pdf/render.rs`). Move rendering off-thread, paint
   placeholders immediately, and swap images in as they land.
-- **Virtualized page list** — every page is laid out eagerly today. Swap the
+- **Virtualized page list**: every page is laid out eagerly today. Swap the
   page column for gpui's `uniform_list`/`list`, or window it around the
   viewport (the math in `viewer.rs` already knows every page's height).
-- **Fit-to-width / fit-page zoom** — pages render at a fixed base width;
+- **Fit-to-width / fit-page zoom**: pages render at a fixed base width;
   drive it from `window.viewport_size()` instead, recompute on resize (the
   presentation window already does this).
-- **Highlight persistence** — highlights live in memory; store them in the
+- **Highlight persistence**: highlights live in memory; store them in the
   sidecar next to the notes (or export annotated PDFs via pdfium).
-- **Signed updates** — the manifest is HTTPS + sha256 today; add a signature
+- **Signed updates**: the manifest is HTTPS + sha256 today; add a signature
   (e.g. minisign) so hostile channels can't ship binaries.
 - **Ctrl+wheel zoom**, **file drops**, **password-protected files**,
   **document outline/bookmarks**, **text search** (pdfium-render exposes

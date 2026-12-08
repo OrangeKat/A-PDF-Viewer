@@ -52,8 +52,8 @@ actions!(
 /// notes editor, since it sits inside this element).
 pub const KEY_CONTEXT: &str = "PdfViewer";
 
-/// Key context of the page column. Plain-letter bindings live here — NOT on
-/// the root — so they only fire when the pages (not the notes editor) have
+/// Key context of the page column. Plain-letter bindings live here - NOT on
+/// the root - so they only fire when the pages (not the notes editor) have
 /// focus. Binding precedence is by depth, so notes input wins in the editor.
 pub const PAGES_CONTEXT: &str = "Pages";
 
@@ -142,7 +142,7 @@ pub struct PdfViewer {
 impl PdfViewer {
     pub fn new(cx: &mut Context<Self>) -> Self {
         // The notes editor gets a weak handle back to the viewer once this
-        // entity exists — see `wire_notes`.
+        // entity exists - see `wire_notes`.
         let notes = cx.new(|cx| NotesEditor::new(cx));
         Self {
             focus_handle: cx.focus_handle(),
@@ -344,8 +344,8 @@ impl PdfViewer {
 
     /// Pages worth rendering: those intersecting the viewport (in content
     /// space), padded by one page of context either side. Pages outside the
-    /// range are laid out as cheaply-sized placeholders — see the render
-    /// loop — so a 500-page document stays interactive.
+    /// range are laid out as cheaply-sized placeholders - see the render
+    /// loop - so a 500-page document stays interactive.
     pub(crate) fn visible_page_range(
         pages: &[PageInfo],
         page_width: f32,
@@ -623,33 +623,68 @@ impl PdfViewer {
 
     // -- Custom titlebar (Windows/macOS) ---------------------------------------
 
-    /// A themed stand-in for the system titlebar: drag to move, double-click
-    /// to maximize, and window controls on the right.
-    fn titlebar(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// The themed titlebar: app name and document title on a draggable strip,
+    /// the full toolbar control cluster, and the window buttons. Everything
+    /// lives on one seamless bar.
+    fn titlebar_row(
+        &self,
+        theme: &Theme,
+        title: &str,
+        error: Option<&str>,
+        page: Option<(usize, usize)>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let state = toolbar::ToolbarState {
+            title,
+            page,
+            zoom: self.zoom,
+            error,
+            tool: self.tool,
+            highlight_color: self.highlight_color,
+            notes_open: self.notes_open,
+            version: update::current_version(),
+            update_status: self.update_status.as_deref(),
+        };
         div()
             .flex()
             .flex_row()
             .items_center()
-            .justify_between()
-            .h(px(32.))
+            .gap_3()
+            .px_3()
+            .h(px(38.))
             .flex_none()
             .bg(theme.surface)
             .border_b_1()
             .border_color(theme.border)
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::titlebar_drag))
+            // Draggable zone: app name + document title (double-click
+            // maximizes). Buttons sit outside it so clicks never drag.
             .child(
                 div()
-                    .pl(px(4.))
-                    .text_color(theme.text_muted)
-                    .child(format!("APV — a pdf viewer   v{}", update::current_version())),
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .overflow_x_hidden()
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::titlebar_drag))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(theme.text)
+                            .child(format!("APV v{}", update::current_version())),
+                    )
+                    .child(toolbar::title_zone(theme, &state)),
             )
+            .child(toolbar::controls(theme, &state, cx))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .h_full()
-                    .child(window_button(theme, "—", false, cx, Self::window_minimize))
+                    .child(window_button(theme, "−", false, cx, Self::window_minimize))
                     .child(window_button(theme, "□", false, cx, Self::window_zoom))
                     .child(window_button(theme, "✕", true, cx, Self::window_close)),
             )
@@ -831,7 +866,7 @@ impl PdfViewer {
         cx.notify();
 
         cx.spawn(async move |viewer: WeakEntity<Self>, cx: &mut AsyncApp| {
-            // All of it is blocking (curl, hashing, file renames) — keep it
+            // All of it is blocking (curl, hashing, file renames) - keep it
             // off the UI thread.
             let result = cx
                 .background_executor()
@@ -848,7 +883,7 @@ impl PdfViewer {
                                 update::warn(&format!("[update] {}: {}", version, staged.notes));
                             }
                             viewer.update_status =
-                                Some(format!("updated to {version} — restarting…"));
+                                Some(format!("updated to {version}, restarting…"));
                             cx.notify();
                             // Give the frame a moment to paint the status,
                             // then relaunch into the new binary.
@@ -889,7 +924,7 @@ impl PdfViewer {
         let options = presentation::window_options(cx);
 
         // Open outside this entity's update: gpui paints the new window's
-        // first frame synchronously, and that frame *reads* this entity —
+        // first frame synchronously, and that frame *reads* this entity -
         // an entity can't be borrowed at all while it's being updated.
         // Deferred effects run once the current update completes.
         cx.defer(move |cx: &mut App| {
@@ -927,7 +962,7 @@ fn notes_sidecar(pdf: &Path) -> PathBuf {
 
 /// Highlight quads for one drag, Firefox-style: when the drag touches text,
 /// the selection snaps to the glyphs between the two endpoints (merged into
-/// one quad per text line); otherwise it falls back to a free rectangle —
+/// one quad per text line); otherwise it falls back to a free rectangle -
 /// which also keeps scanned-image pages highlightable.
 fn drag_quads(
     doc: &Document,
@@ -987,7 +1022,7 @@ fn text_selection_quads(
     }
 
     // Glyphs are in reading order, so the selection is the index range
-    // between the endpoints — the way Firefox's viewer selects.
+    // between the endpoints - the way Firefox's viewer selects.
     let (from, to) = (first.min(last), first.max(last));
     let mut lines: Vec<(f32, f32, f32, f32)> = Vec::new();
     for glyph in &glyphs[from..=to] {
@@ -1081,7 +1116,7 @@ impl Render for PdfViewer {
                     .min_h_0()
                     .overflow_y_scroll()
                     // gpui doesn't paint scrollbars; this reserves no space
-                    // for its (invisible) one — a custom thumb is drawn below.
+                    // for its (invisible) one - a custom thumb is drawn below.
                     .scrollbar_width(px(0.))
                     .flex()
                     .flex_col()
@@ -1189,24 +1224,32 @@ impl Render for PdfViewer {
             .on_action(cx.listener(Self::present))
             .on_action(cx.listener(Self::check_for_updates));
         if CUSTOM_TITLEBAR {
-            root = root.child(self.titlebar(&theme, cx));
+            // One seamless bar: title, every tool, window buttons.
+            root = root.child(self.titlebar_row(
+                &theme,
+                &title,
+                self.error.as_deref(),
+                page_indicator,
+                cx,
+            ));
+        } else {
+            root = root.child(toolbar::render(
+                &theme,
+                &toolbar::ToolbarState {
+                    title: &title,
+                    page: page_indicator,
+                    zoom: self.zoom,
+                    error: self.error.as_deref(),
+                    tool: self.tool,
+                    highlight_color: self.highlight_color,
+                    notes_open: self.notes_open,
+                    version: update::current_version(),
+                    update_status: self.update_status.as_deref(),
+                },
+                cx,
+            ));
         }
-        root.child(toolbar::render(
-            &theme,
-            &toolbar::ToolbarState {
-                title: &title,
-                page: page_indicator,
-                zoom: self.zoom,
-                error: self.error.as_deref(),
-                tool: self.tool,
-                highlight_color: self.highlight_color,
-                notes_open: self.notes_open,
-                version: update::current_version(),
-                update_status: self.update_status.as_deref(),
-            },
-            cx,
-        ))
-        .child(body)
+        root.child(body)
     }
 }
 

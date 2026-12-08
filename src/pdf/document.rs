@@ -12,7 +12,7 @@ use super::{
 };
 
 /// A single text glyph's box on a page, in page fractions (0..=1, origin at
-/// the top-left — the same space highlights use). Empty for pages without a
+/// the top-left - the same space highlights use). Empty for pages without a
 /// text layer (scanned documents).
 #[derive(Clone, Copy, Debug)]
 pub struct CharBox {
@@ -49,7 +49,7 @@ impl PageInfo {
 /// files and page data only materializes when a page is rendered.
 ///
 /// Rendering takes `&self` (the page cache is interiorly mutable), so any
-/// view can rasterize pages from a shared borrow — important, because two
+/// view can rasterize pages from a shared borrow - important, because two
 /// windows render the same document.
 // TODO: prompt for a password when pdfium rejects the file with
 // `PdfiumError::PasswordRequired` instead of surfacing a raw error.
@@ -117,7 +117,7 @@ impl Document {
     /// Rasterize page `index` (0-based) `width_px` pixels wide, cached.
     ///
     /// Results are cached per (page, width). Rendering happens on the calling
-    /// thread — see `render.rs` for the background-rendering plan.
+    /// thread - see `render.rs` for the background-rendering plan.
     pub fn render_page(&self, index: usize, width_px: i32) -> Result<Arc<RenderImage>> {
         if let Some(hit) = self.cache.borrow().get(index, width_px) {
             return Ok(hit);

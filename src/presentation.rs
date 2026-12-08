@@ -1,8 +1,8 @@
-//! The presentation window: a second gpui window that shows only the PDF —
+//! The presentation window: a second gpui window that shows only the PDF -
 //! one full page at a time, like a slide deck.
 //!
 //! Open it with `F5` (or the toolbar button) and screen-share *that window*
-//! while you keep the main window — with notes — for yourself. It follows
+//! while you keep the main window - with notes - for yourself. It follows
 //! the presenter's page: scrolling or paging in the main window moves the
 //! audience view on page boundaries only, never as a partial scroll. The
 //! mouse wheel and page keys work here too, and drive the main window.
@@ -139,7 +139,7 @@ impl Render for PresentationView {
                     .items_center()
                     .justify_center()
                     .text_color(theme.text_muted)
-                    .child("Nothing to share yet — open a PDF in the main window")
+                    .child("Nothing to share yet: open a PDF in the main window")
                     .into_any_element(),
             }
         };
@@ -173,7 +173,7 @@ pub fn window_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(gpui::TitlebarOptions {
-            title: Some("Presentation — APV".into()),
+            title: Some("Presentation - APV".into()),
             ..Default::default()
         }),
         window_min_size: Some(size(px(400.), px(500.))),

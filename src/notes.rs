@@ -5,8 +5,8 @@
 //! each line with markdown styling, and an [`EntityInputHandler`] wires
 //! typed characters from the platform into the buffer.
 //!
-//! The buffer is displayed byte-for-byte — markdown markers are faded rather
-//! than hidden — so cursor arithmetic stays exact. Notes autosave to a
+//! The buffer is displayed byte-for-byte - markdown markers are faded rather
+//! than hidden - so cursor arithmetic stays exact. Notes autosave to a
 //! sidecar file (see `set_file`).
 
 use std::{ops::Range, path::PathBuf, time::Duration};

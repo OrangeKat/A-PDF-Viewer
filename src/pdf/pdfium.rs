@@ -7,13 +7,13 @@
 //!
 //! The library is located in this order:
 //!
-//! 1. `$PDFIUM_LIBRARY_PATH` — explicit path to `libpdfium.so` / `pdfium.dll`
+//! 1. `$PDFIUM_LIBRARY_PATH` - explicit path to `libpdfium.so` / `pdfium.dll`
 //!    / `libpdfium.dylib`,
 //! 2. `libs/<platform library name>` **next to the executable** (the layout
-//!    the installer and portable packages ship — independent of the working
+//!    the installer and portable packages ship - independent of the working
 //!    directory, so shortcuts and file associations work),
 //! 3. `<platform library name>` next to the executable,
-//! 4. `./libs/<platform library name>` — the developer layout (`cargo run`
+//! 4. `./libs/<platform library name>` - the developer layout (`cargo run`
 //!    from the repo root),
 //! 5. the system library path.
 //!

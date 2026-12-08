@@ -59,7 +59,7 @@ pub fn highlight_colors() -> [Rgba; 5] {
 /// Opacity used when painting highlight quads over a page.
 pub const HIGHLIGHT_ALPHA: f32 = 0.35;
 
-/// An [`Rgba`] with its alpha scaled — `Rgba` has no `opacity` of its own,
+/// An [`Rgba`] with its alpha scaled - `Rgba` has no `opacity` of its own,
 /// so all translucent UI colors go through here.
 pub fn translucent(color: Rgba, alpha: f32) -> gpui::Hsla {
     gpui::Hsla::from(color).opacity(alpha)

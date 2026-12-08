@@ -1,5 +1,9 @@
-//! The top bar: document name, tool selection, highlighter swatches, page
-//! position, zoom, and the notes/present controls.
+//! The toolbar: tool selection, highlighter swatches, page position, zoom,
+//! and the notes/present controls.
+//!
+//! On platforms with a custom titlebar (Windows/macOS) the viewer merges
+//! these controls into the titlebar row instead of rendering a separate bar;
+//! see [`render`] vs [`controls`].
 
 use gpui::{Context, MouseButton, MouseUpEvent, Rgba, SharedString, Window, div, prelude::*};
 
@@ -18,15 +22,55 @@ pub struct ToolbarState<'a> {
     pub tool: Tool,
     pub highlight_color: Rgba,
     pub notes_open: bool,
-    /// Running version, from Cargo.
+    /// Running version, from git (see `build.rs`).
     pub version: &'a str,
     /// Self-updater status line, if any.
     pub update_status: Option<&'a str>,
 }
 
-/// Renders the toolbar. `cx` is the viewer's context, used to wire button
-/// clicks back into it.
-pub fn render(theme: &Theme, state: &ToolbarState<'_>, cx: &mut Context<PdfViewer>) -> impl IntoElement {
+/// Renders the standalone toolbar. `cx` is the viewer's context, used to
+/// wire button clicks back into it.
+pub fn render(
+    theme: &Theme,
+    state: &ToolbarState<'_>,
+    cx: &mut Context<PdfViewer>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .flex_none()
+        .bg(theme.surface)
+        .border_b_1()
+        .border_color(theme.border)
+        .child(title_zone(theme, state))
+        .child(controls(theme, state, cx))
+        .child(hint(theme, format!("v{}", state.version)))
+}
+
+/// The document title, or the error explaining why there isn't one. Flexible
+/// and truncating, so it soaks up leftover width.
+pub fn title_zone(theme: &Theme, state: &ToolbarState<'_>) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_x_hidden()
+        .child(match state.error {
+            Some(error) => div().text_color(theme.error).child(error.to_string()),
+            None => div().child(state.title.to_string()),
+        })
+}
+
+/// The interactive controls, shared by the standalone toolbar and the
+/// merged titlebar.
+pub fn controls(
+    theme: &Theme,
+    state: &ToolbarState<'_>,
+    cx: &mut Context<PdfViewer>,
+) -> impl IntoElement {
     let highlighting = state.tool == Tool::Highlighter;
     let tool_group = div()
         .flex()
@@ -69,23 +113,7 @@ pub fn render(theme: &Theme, state: &ToolbarState<'_>, cx: &mut Context<PdfViewe
         .flex_row()
         .items_center()
         .gap_3()
-        .px_3()
-        .py_2()
         .flex_none()
-        .bg(theme.surface)
-        .border_b_1()
-        .border_color(theme.border)
-        // Left: title, or the error explaining why there isn't one.
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_x_hidden()
-                .child(match state.error {
-                    Some(error) => div().text_color(theme.error).child(error.to_string()),
-                    None => div().child(state.title.to_string()),
-                }),
-        )
         // Tools + swatches.
         .child(tool_group)
         .child(swatches)
@@ -94,12 +122,11 @@ pub fn render(theme: &Theme, state: &ToolbarState<'_>, cx: &mut Context<PdfViewe
             theme,
             match state.page {
                 Some((current, total)) => format!("{current} / {total}"),
-                None => "— / —".to_string(),
+                None => "- / -".to_string(),
             },
         ))
         .child(badge(theme, format!("{:.0}%", state.zoom * 100.0)))
-        // Version + update status.
-        .child(hint(theme, format!("v{}", state.version)))
+        // Update status, if any.
         .when_some(state.update_status, |this, status| {
             this.child(hint(theme, status.to_string()))
         })

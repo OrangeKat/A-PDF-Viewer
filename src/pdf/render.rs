@@ -25,8 +25,8 @@ struct PageCacheKey {
 
 /// A tiny FIFO cache of rendered pages, keyed on (page, render width).
 ///
-/// Good enough to make scrolling smooth — each page rasterizes once per zoom
-/// level — and deliberately simple. See the TODOs for the real design.
+/// Good enough to make scrolling smooth - each page rasterizes once per zoom
+/// level - and deliberately simple. See the TODOs for the real design.
 pub struct PageCache {
     capacity: usize,
     entries: HashMap<PageCacheKey, Arc<RenderImage>>,

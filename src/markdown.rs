@@ -5,14 +5,14 @@
 //! stays exact); this module only decides how each byte range is colored and
 //! sized. Block kinds are per line; inline styles cover `**bold**`,
 //! `*italic*`/`_italic_` and `` `code` ``. Everything unsupported is plain
-//! text — and stays perfectly editable.
+//! text - and stays perfectly editable.
 
 /// How a byte range of a line is styled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineStyle {
     /// Ordinary text.
     Normal,
-    /// Markdown markers (`**`, `` ` ``, `#`, `-`) — faded out.
+    /// Markdown markers (`**`, `` ` ``, `#`, `-`) - faded out.
     Marker,
     Bold,
     Italic,
