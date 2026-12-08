@@ -63,8 +63,9 @@ bundled `libs\pdfium.dll` is found).
   view page by page. Screen-share *that window* in your meeting app while
   you keep the main window - notes included - for yourself. `Esc` closes it.
 - **Themed chrome**: on Windows/macOS the titlebar is app-drawn and blends
-  with the theme (drag, double-click to maximize, window controls), and the
-  page view uses a slim custom scrollbar.
+  with the theme (drag, double-click to maximize/restore, window controls),
+  and the page view uses a slim custom scrollbar. The default palette is
+  Zed's **One Dark**.
 
 Tip: `apv --demo file.pdf` seeds sample highlights, notes, the split
 pane and the presentation window so you can see everything at once.
