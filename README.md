@@ -47,9 +47,12 @@ bundled `libs\pdfium.dll` is found).
   selection snaps to the glyphs between the drag endpoints and merges into
   one translucent quad per line, the way Firefox's PDF viewer highlights
   (dragging over non-text - e.g. a scanned page - falls back to a free
-  rectangle). Quads from one drag erase together on right-click; `Esc`
-  returns to the select tool. Highlights are app-level annotations (kept in
-  memory, not written into the PDF file).
+  rectangle). The cursor is an I-beam over text and a crosshair elsewhere.
+  Painting over an existing highlight replaces it instead of stacking;
+  `Ctrl+Z` / `Ctrl+Shift+Z` undo and redo highlight edits, and right-click
+  erases a whole annotation; `Esc` returns to the select tool. Highlights
+  are app-level annotations (kept in memory, not written into the PDF
+  file).
 - **Notes pane**: `Ctrl+N` toggles a markdown editor beside the document.
   It styles headings, lists, quotes, code fences, `**bold**`, `*italic*` and
   `` `code` `` as you type, and autosaves to a sidecar file next to the PDF
