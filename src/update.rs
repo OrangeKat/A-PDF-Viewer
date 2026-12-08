@@ -96,10 +96,7 @@ pub fn manifest_url() -> String {
 /// Checks the channel and, if a newer version exists, downloads, verifies
 /// and swaps it in. `Ok(None)` means we're up to date.
 pub fn check_and_stage(manifest_url: &str) -> Result<Option<StagedUpdate>> {
-    let manifest_bytes = fetch(manifest_url)
-        .with_context(|| format!("failed to fetch update manifest from {manifest_url}"))?;
-    let manifest: UpdateManifest = serde_json::from_slice(&manifest_bytes)
-        .context("failed to parse update manifest")?;
+    let manifest = fetch_manifest(manifest_url)?;
 
     if !is_newer(current_version(), &manifest.version) {
         return Ok(None);
@@ -129,6 +126,19 @@ pub fn check_and_stage(manifest_url: &str) -> Result<Option<StagedUpdate>> {
         notes: manifest.notes,
         exe_path: current,
     }))
+}
+
+/// Fetches the channel's manifest and reports the offered version when it is
+/// newer than ours. Used for the silent check at startup.
+pub fn check_only(manifest_url: &str) -> Result<Option<String>> {
+    let manifest = fetch_manifest(manifest_url)?;
+    Ok(is_newer(current_version(), &manifest.version).then_some(manifest.version))
+}
+
+fn fetch_manifest(manifest_url: &str) -> Result<UpdateManifest> {
+    let bytes = fetch(manifest_url)
+        .with_context(|| format!("failed to fetch update manifest from {manifest_url}"))?;
+    serde_json::from_slice(&bytes).context("failed to parse update manifest")
 }
 
 /// True if `candidate` is a strictly newer dotted version than `current`.

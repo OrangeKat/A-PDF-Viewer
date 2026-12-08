@@ -158,14 +158,15 @@ version its client rejects (`UnsupportedVersion` panic), unset
 ## Self-updates (no reinstall)
 
 The app updates itself in place: check the channel, download, verify,
-swap, restart. It watches this project's GitHub releases by default -
-press `Ctrl+Shift+U` and it compares against
-`releases/latest/download/update-manifest.json`. If a newer version is
-published, the app downloads it, checks its sha256 (if the manifest lists
-one), moves it over the running executable - a running binary can always
-be renamed, so this needs no install step - and relaunches into the new
-version, which cleans up its own `.old` leftover on startup. The toolbar
-shows what's happening.
+swap, restart. It watches this project's GitHub releases by default.
+**At startup it quietly checks the channel** and, when a newer release is
+out, shows a one-click **Update vX.Y.Z** button in the bar (downloading,
+verifying and restarting as below). `Ctrl+Shift+U` runs the same check on
+demand. If a newer version is published, the app downloads it, checks its
+sha256 (if the manifest lists one), moves it over the running executable
+(a running binary can always be renamed, so this needs no install step)
+and relaunches into the new version, which cleans up its own `.old`
+leftover on startup. The toolbar shows what's happening.
 
 To use a **different** channel (a fork, a mirror, or a local `file://`
 manifest), set `PDF_VIEWER_UPDATE_URL`:

@@ -26,6 +26,8 @@ pub struct ToolbarState<'a> {
     pub version: &'a str,
     /// Self-updater status line, if any.
     pub update_status: Option<&'a str>,
+    /// Newer version offered by the update channel, if any.
+    pub update_available: Option<&'a str>,
 }
 
 /// Renders the standalone toolbar. `cx` is the viewer's context, used to
@@ -126,6 +128,16 @@ pub fn controls(
             },
         ))
         .child(badge(theme, format!("{:.0}%", state.zoom * 100.0)))
+        // An update is offered: one click installs and restarts.
+        .when_some(state.update_available, |this, version| {
+            this.child(button(
+                theme,
+                format!("Update v{version}").into(),
+                true,
+                cx,
+                |viewer, _window, cx| viewer.install_update(cx),
+            ))
+        })
         // Update status, if any.
         .when_some(state.update_status, |this, status| {
             this.child(hint(theme, status.to_string()))

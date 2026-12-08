@@ -11,8 +11,8 @@ use std::{cell::RefCell, collections::HashMap, path::{Path, PathBuf}, rc::Rc};
 use gpui::{
     App, AsyncApp, Context, CursorStyle, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, Rgba, Render,
-    ScrollHandle, ScrollWheelEvent, WeakEntity, Window, WindowHandle, actions, div, point,
-    prelude::*, px,
+    ScrollHandle, ScrollWheelEvent, WeakEntity, Window, WindowControlArea, WindowHandle, actions,
+    div, point, prelude::*, px,
 };
 
 use crate::{
@@ -143,6 +143,8 @@ pub struct PdfViewer {
     presentation: Option<WindowHandle<PresentationView>>,
     /// Status line for the self-updater (shown in the toolbar).
     update_status: Option<String>,
+    /// Newer version offered by the update channel, if one was found.
+    update_available: Option<String>,
     /// Scrollbar thumb drag in progress.
     scrollbar_drag: Option<ScrollbarDrag>,
     /// Next annotation group id (quads from one drag share it).
@@ -175,6 +177,7 @@ impl PdfViewer {
             notes_open: false,
             presentation: None,
             update_status: None,
+            update_available: None,
             scrollbar_drag: None,
             next_group: 1,
             history: Vec::new(),
@@ -773,20 +776,25 @@ impl PdfViewer {
             notes_open: self.notes_open,
             version: update::current_version(),
             update_status: self.update_status.as_deref(),
+            update_available: self.update_available.as_deref(),
         };
         div()
             .flex()
             .flex_row()
             .items_center()
             .gap_3()
-            .px_3()
+            // Left padding only: the window buttons sit flush against the
+            // window's top-right corner, with no dead band beside them.
+            .pl(px(12.))
             .h(px(38.))
             .flex_none()
             .bg(theme.surface)
             .border_b_1()
             .border_color(theme.border)
-            // Draggable zone: app name + document title (double-click
-            // maximizes). Buttons sit outside it so clicks never drag.
+            // Draggable zone: app name + document title. `window_control_area`
+            // makes it a native caption on Windows (drag, double-click to
+            // maximize) and `start_window_move` covers platforms where that
+            // hit-test isn't available.
             .child(
                 div()
                     .flex_1()
@@ -797,6 +805,7 @@ impl PdfViewer {
                     .items_center()
                     .gap_3()
                     .overflow_x_hidden()
+                    .window_control_area(WindowControlArea::Drag)
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::titlebar_drag))
                     .child(
                         div()
@@ -813,9 +822,31 @@ impl PdfViewer {
                     .flex_row()
                     .items_center()
                     .h_full()
-                    .child(window_button(theme, "−", false, cx, Self::window_minimize))
-                    .child(window_button(theme, "□", false, cx, Self::window_zoom))
-                    .child(window_button(theme, "✕", true, cx, Self::window_close)),
+                    .flex_none()
+                    .child(window_button(
+                        theme,
+                        "−",
+                        false,
+                        WindowControlArea::Min,
+                        cx,
+                        Self::window_minimize,
+                    ))
+                    .child(window_button(
+                        theme,
+                        "□",
+                        false,
+                        WindowControlArea::Max,
+                        cx,
+                        Self::window_zoom,
+                    ))
+                    .child(window_button(
+                        theme,
+                        "✕",
+                        true,
+                        WindowControlArea::Close,
+                        cx,
+                        Self::window_close,
+                    )),
             )
             .into_any_element()
     }
@@ -989,9 +1020,16 @@ impl PdfViewer {
     /// Checks the update channel; if a newer build is published, downloads
     /// it, swaps it in, and restarts into it. `Ctrl+Shift+U`.
     fn check_for_updates(&mut self, _: &CheckForUpdates, _window: &mut Window, cx: &mut Context<Self>) {
+        self.install_update(cx);
+    }
+
+    /// Installs whatever the channel offers (also driven by the update
+    /// button that appears when a newer version is known).
+    pub(crate) fn install_update(&mut self, cx: &mut Context<Self>) {
         let url = update::manifest_url();
 
         self.update_status = Some("checking for updates…".into());
+        self.update_available = None;
         cx.notify();
 
         cx.spawn(async move |viewer: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -1035,6 +1073,27 @@ impl PdfViewer {
                     }
                 })
                 .ok();
+        })
+        .detach();
+    }
+
+    /// Silent startup check: if the channel offers a newer version, show the
+    /// update button. Errors stay quiet (the manual action reports them).
+    pub fn check_updates_silently(&mut self, cx: &mut Context<Self>) {
+        let url = update::manifest_url();
+        cx.spawn(async move |viewer: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { update::check_only(&url) })
+                .await;
+            if let Ok(Some(version)) = result {
+                viewer
+                    .update(cx, |viewer, cx| {
+                        viewer.update_available = Some(version);
+                        cx.notify();
+                    })
+                    .ok();
+            }
         })
         .detach();
     }
@@ -1406,6 +1465,7 @@ impl Render for PdfViewer {
                     notes_open: self.notes_open,
                     version: update::current_version(),
                     update_status: self.update_status.as_deref(),
+                    update_available: self.update_available.as_deref(),
                 },
                 cx,
             ));
@@ -1420,11 +1480,15 @@ impl Focusable for PdfViewer {
     }
 }
 
-/// A titlebar window control (minimize / maximize / close).
+/// A titlebar window control (minimize / maximize / close). The window
+/// control area gives it native behavior on Windows (hover, snap layouts,
+/// click-to-action); the `on_mouse_up` handler covers platforms that don't
+/// map the area.
 fn window_button(
     theme: &Theme,
     label: &'static str,
     close: bool,
+    area: WindowControlArea,
     cx: &mut Context<PdfViewer>,
     on_click: impl Fn(&mut PdfViewer, &MouseUpEvent, &mut Window, &mut Context<PdfViewer>) + 'static,
 ) -> gpui::AnyElement {
@@ -1436,12 +1500,13 @@ fn window_button(
     };
     div()
         .flex_none()
-        .w(px(36.))
+        .w(px(46.))
         .h_full()
         .flex()
         .items_center()
         .justify_center()
         .text_color(theme.text_muted)
+        .window_control_area(area)
         .hover(move |this| this.bg(hover_bg).text_color(theme.text))
         .on_mouse_up(MouseButton::Left, listener)
         .child(label)

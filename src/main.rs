@@ -103,6 +103,9 @@ fn main() {
                 // Keyboard input is dispatched to the focused view. Focus
                 // the page column so the plain-letter bindings are live.
                 window.focus(&viewer.pages_focus_handle(cx));
+                // Quietly look for a newer release; the toolbar shows an
+                // Update button when one is offered.
+                viewer.check_updates_silently(cx);
                 cx.activate(true);
             })
             .unwrap();
