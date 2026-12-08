@@ -1,3 +1,7 @@
+// No console window alongside the GUI on Windows. Release builds only, so
+// `cargo run` during development keeps its terminal output.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 //! APV — a pdf viewer. A minimal, fast, keyboard-first PDF viewer.
 //!
 //! Stack: [GPUI](https://gpui.rs) (Zed's GPU-accelerated UI framework) for the

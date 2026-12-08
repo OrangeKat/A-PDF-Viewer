@@ -212,10 +212,14 @@ git tag v1 && git push origin v1    # releases v1.0.0
 
 Everything after a tag is numbered automatically (`v1` + 2 merges + 17
 commits → `1.2.17`), with no tag meaning major 0 counted from the first
-commit. `build.rs` bakes the computed version into the binary (shown in
-the title bar and toolbar, and reported to the update channel), and the
-release workflow applies the same formula to the manifest. Note: builds
-without git metadata (e.g. from a source tarball) fall back to `0.0.0`.
+commit. For a **patch release without a major bump**, run the Release
+workflow manually (Actions → Release → Run workflow): it publishes and
+tags `v<computed version>` (e.g. `v1.0.17`), which doesn't move the
+major-tag baseline. `build.rs` bakes the computed version into the binary
+(shown in the title bar and toolbar, and reported to the update channel),
+and the release workflow applies the same formula to the manifest. Note:
+builds without git metadata (e.g. from a source tarball) fall back to
+`0.0.0`.
 
 ### Dependency note (December 2026)
 

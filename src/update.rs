@@ -139,14 +139,25 @@ pub fn is_newer(current: &str, candidate: &str) -> bool {
 
 /// Fetches `url` (http, https, or file) via the system `curl`.
 fn fetch(url: &str) -> Result<Vec<u8>> {
-    let output = Command::new("curl")
-        .arg("--fail")
-        .arg("--silent")
-        .arg("--show-error")
-        .arg("--location")
-        .arg("--max-time")
-        .arg("120")
-        .arg(url)
+    let mut command = Command::new("curl");
+    command.args([
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--location",
+        "--max-time",
+        "120",
+        url,
+    ]);
+    // On Windows the app is a GUI-subsystem binary with no console; a child
+    // console program would flash its own window unless suppressed.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = command
         .output()
         .map_err(|error| anyhow!("failed to run curl: {error} (is it on PATH?)"))?;
     if !output.status.success() {
@@ -236,9 +247,17 @@ pub fn restart(cx: &mut gpui::App, exe: &Path) {
         command.creation_flags(0x0000_0008);
     }
     if let Err(error) = command.spawn() {
-        eprintln!("failed to relaunch {}: {error}", exe.display());
+        warn(&format!("failed to relaunch {}: {error}", exe.display()));
     }
     cx.quit();
+}
+
+/// Best-effort diagnostic output. A release Windows build has no console
+/// (GUI subsystem), so writes to a missing stderr must never panic — unlike
+/// `eprintln!`, which panics when stderr is unusable.
+pub fn warn(message: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "{message}");
 }
 
 /// Best-effort removal of leftovers from a previous update: the parked

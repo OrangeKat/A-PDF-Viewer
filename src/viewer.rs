@@ -612,7 +612,7 @@ impl PdfViewer {
                             let exe_path = staged.exe_path.clone();
                             let version = staged.version.clone();
                             if !staged.notes.is_empty() {
-                                eprintln!("[update] {}: {}", version, staged.notes);
+                                update::warn(&format!("[update] {}: {}", version, staged.notes));
                             }
                             viewer.update_status =
                                 Some(format!("updated to {version} — restarting…"));

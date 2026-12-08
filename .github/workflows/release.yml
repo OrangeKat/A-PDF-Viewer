@@ -154,7 +154,7 @@ jobs:
           path: upload
 
   release:
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     needs: [version, build]
     runs-on: ubuntu-latest
     steps:
@@ -165,7 +165,18 @@ jobs:
       - name: Compute update-manifest.json
         run: |
           VERSION="${{ needs.version.outputs.version }}"
-          ASSET_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          # Tag pushes use their tag. Manual runs publish a patch release
+          # tagged v<version> (not a major tag, so the version formula that
+          # counts from vN is unaffected).
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="v${VERSION}"
+            echo "RELEASE_TARGET=${GITHUB_SHA}" >> "$GITHUB_ENV"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            echo "RELEASE_TARGET=" >> "$GITHUB_ENV"
+          fi
+          echo "TAG=${TAG}" >> "$GITHUB_ENV"
+          ASSET_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           WIN_SHA=$(sha256sum dist/dist-windows-x64/bin/apv.exe | cut -d' ' -f1)
           LINUX_SHA=$(sha256sum dist/dist-linux-x64/bin/apv | cut -d' ' -f1)
           cat > update-manifest.json <<EOF
@@ -196,9 +207,14 @@ jobs:
           cp dist/dist-windows-x64/pkg/apv-setup-*.exe .
           ls -la
           # Idempotent: replace a release left over from an earlier run.
-          gh release delete "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --yes || true
-          gh release create "$GITHUB_REF_NAME" \
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes || true
+          TARGET_ARG=""
+          if [ -n "$RELEASE_TARGET" ]; then
+            TARGET_ARG="--target ${RELEASE_TARGET}"
+          fi
+          gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
+            $TARGET_ARG \
             --title "APV v${VERSION}" \
             --generate-notes \
             apv.exe apv update-manifest.json \
