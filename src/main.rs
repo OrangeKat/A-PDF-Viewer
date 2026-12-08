@@ -36,6 +36,7 @@ mod theme;
 mod toolbar;
 mod update;
 mod viewer;
+mod win32;
 
 use std::path::PathBuf;
 

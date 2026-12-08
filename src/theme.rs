@@ -6,7 +6,8 @@ use gpui::{Rgba, rgb};
 ///
 /// Intentionally a plain struct: everything reads from one instance so a
 /// future settings system (light/dark, user themes) only has to change what
-/// `Theme::dark()` returns, not every call site.
+/// `Theme::dark()` returns, not every call site. The default follows Zed's
+/// One Dark theme.
 // TODO: follow the window appearance (`cx.observe_window_appearance`) or a
 // user setting instead of always using the dark palette.
 #[derive(Clone, Copy, Debug)]
@@ -30,17 +31,17 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// The default dark palette.
+    /// Zed's One Dark palette.
     pub fn dark() -> Self {
         Self {
-            background: rgb(0x101014),
-            surface: rgb(0x1c1c22),
-            border: rgb(0x32323c),
-            text: rgb(0xe8e8ec),
-            text_muted: rgb(0x90909c),
-            error: rgb(0xf07178),
-            accent: rgb(0x7aa2f7),
-            page_placeholder: rgb(0x2a2a33),
+            background: rgb(0x282c34), // editor background
+            surface: rgb(0x21252b),    // title bar, toolbar, panels
+            border: rgb(0x3b4048),
+            text: rgb(0xabb2bf),
+            text_muted: rgb(0x5c6370),
+            error: rgb(0xe06c75),
+            accent: rgb(0x61afef),
+            page_placeholder: rgb(0x2c313a),
         }
     }
 }
@@ -48,11 +49,11 @@ impl Theme {
 /// Highlighter swatches, in toolbar display order.
 pub fn highlight_colors() -> [Rgba; 5] {
     [
-        rgb(0xffd60a), // yellow
-        rgb(0x70e085), // green
-        rgb(0x5cc5ff), // blue
-        rgb(0xff8fab), // pink
-        rgb(0xffa94d), // orange
+        rgb(0xe5c07b), // yellow
+        rgb(0x98c379), // green
+        rgb(0x61afef), // blue
+        rgb(0xe06c75), // red
+        rgb(0xc678dd), // purple
     ]
 }
 

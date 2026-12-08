@@ -35,3 +35,7 @@ sha2 = "0.10"
 # Embeds assets/apv.ico into Windows executables (the taskbar/Explorer icon).
 [build-dependencies]
 winresource = "0.1"
+
+# Direct Win32 calls for the custom titlebar (native drag + maximize toggle).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }

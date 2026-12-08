@@ -11,8 +11,8 @@ use std::{cell::RefCell, collections::HashMap, path::{Path, PathBuf}, rc::Rc};
 use gpui::{
     App, AsyncApp, Context, CursorStyle, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, Rgba, Render,
-    ScrollHandle, ScrollWheelEvent, WeakEntity, Window, WindowControlArea, WindowHandle, actions,
-    div, point, prelude::*, px,
+    ScrollHandle, ScrollWheelEvent, WeakEntity, Window, WindowHandle, actions, div, point,
+    prelude::*, px,
 };
 
 use crate::{
@@ -24,6 +24,8 @@ use crate::{
     theme::{self, Theme},
     toolbar, update,
 };
+#[cfg(windows)]
+use crate::win32;
 
 actions!(
     apv,
@@ -791,10 +793,9 @@ impl PdfViewer {
             .bg(theme.surface)
             .border_b_1()
             .border_color(theme.border)
-            // Draggable zone: app name + document title. `window_control_area`
-            // makes it a native caption on Windows (drag, double-click to
-            // maximize) and `start_window_move` covers platforms where that
-            // hit-test isn't available.
+            // Draggable zone: app name + document title. Drag starts the
+            // platform's native move loop (see `win32::start_drag`), and a
+            // double click maximizes or restores.
             .child(
                 div()
                     .flex_1()
@@ -805,7 +806,6 @@ impl PdfViewer {
                     .items_center()
                     .gap_3()
                     .overflow_x_hidden()
-                    .window_control_area(WindowControlArea::Drag)
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::titlebar_drag))
                     .child(
                         div()
@@ -827,26 +827,11 @@ impl PdfViewer {
                         theme,
                         "−",
                         false,
-                        WindowControlArea::Min,
                         cx,
                         Self::window_minimize,
                     ))
-                    .child(window_button(
-                        theme,
-                        "□",
-                        false,
-                        WindowControlArea::Max,
-                        cx,
-                        Self::window_zoom,
-                    ))
-                    .child(window_button(
-                        theme,
-                        "✕",
-                        true,
-                        WindowControlArea::Close,
-                        cx,
-                        Self::window_close,
-                    )),
+                    .child(window_button(theme, "□", false, cx, Self::window_zoom))
+                    .child(window_button(theme, "✕", true, cx, Self::window_close)),
             )
             .into_any_element()
     }
@@ -858,10 +843,27 @@ impl PdfViewer {
         _cx: &mut Context<Self>,
     ) {
         if event.click_count >= 2 {
-            window.zoom_window();
+            self.toggle_maximize(window);
         } else {
-            window.start_window_move();
+            #[cfg(windows)]
+            win32::start_drag();
+            #[cfg(not(windows))]
+            {
+                let _ = &window;
+                window.start_window_move();
+            }
         }
+    }
+
+    /// Maximize the window, or restore it when it is already maximized.
+    fn toggle_maximize(&mut self, window: &mut Window) {
+        #[cfg(windows)]
+        {
+            let _ = &window;
+            win32::toggle_maximize();
+        }
+        #[cfg(not(windows))]
+        window.zoom_window();
     }
 
     fn window_minimize(&mut self, _: &MouseUpEvent, window: &mut Window, _cx: &mut Context<Self>) {
@@ -869,7 +871,7 @@ impl PdfViewer {
     }
 
     fn window_zoom(&mut self, _: &MouseUpEvent, window: &mut Window, _cx: &mut Context<Self>) {
-        window.zoom_window();
+        self.toggle_maximize(window);
     }
 
     fn window_close(&mut self, _: &MouseUpEvent, window: &mut Window, _cx: &mut Context<Self>) {
@@ -1480,24 +1482,23 @@ impl Focusable for PdfViewer {
     }
 }
 
-/// A titlebar window control (minimize / maximize / close). The window
-/// control area gives it native behavior on Windows (hover, snap layouts,
-/// click-to-action); the `on_mouse_up` handler covers platforms that don't
-/// map the area.
+/// A titlebar window control (minimize / maximize / close).
 fn window_button(
     theme: &Theme,
     label: &'static str,
     close: bool,
-    area: WindowControlArea,
     cx: &mut Context<PdfViewer>,
     on_click: impl Fn(&mut PdfViewer, &MouseUpEvent, &mut Window, &mut Context<PdfViewer>) + 'static,
 ) -> gpui::AnyElement {
     let listener = cx.listener(on_click);
+    // High-contrast hover: a dark glyph on the red close button rather than
+    // light-on-light; a slightly lighter surface for the other controls.
     let hover_bg = if close {
         theme::translucent(theme.error, 1.0)
     } else {
-        theme::translucent(theme.text, 0.08)
+        theme::translucent(theme.text, 0.10)
     };
+    let hover_fg = if close { theme.background } else { theme.text };
     div()
         .flex_none()
         .w(px(46.))
@@ -1506,8 +1507,7 @@ fn window_button(
         .items_center()
         .justify_center()
         .text_color(theme.text_muted)
-        .window_control_area(area)
-        .hover(move |this| this.bg(hover_bg).text_color(theme.text))
+        .hover(move |this| this.bg(hover_bg).text_color(hover_fg))
         .on_mouse_up(MouseButton::Left, listener)
         .child(label)
         .into_any_element()
