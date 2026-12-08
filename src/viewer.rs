@@ -552,10 +552,31 @@ impl PdfViewer {
             // Opening on a narrow window must not squeeze the pages away.
             let viewport = window.viewport_size().width.to_f64() as f32;
             self.notes_width = Self::clamp_notes_width(self.notes_width, viewport);
-            // Start typing right away.
-            window.focus(&self.notes.focus_handle(cx));
+            if self.notes.read(cx).preview() {
+                // Preview is read-only; keep page keys live.
+                window.focus(&self.pages_handle);
+            } else {
+                // Start typing right away.
+                window.focus(&self.notes.focus_handle(cx));
+            }
         } else {
             window.focus(&self.pages_handle);
+        }
+        cx.notify();
+    }
+
+    /// Switches the notes pane between source editing and rendered preview.
+    fn toggle_notes_preview(
+        &mut self,
+        _: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let preview = self.notes.update(cx, |notes, cx| notes.toggle_preview(cx));
+        if preview {
+            window.focus(&self.pages_handle);
+        } else {
+            window.focus(&self.notes.focus_handle(cx));
         }
         cx.notify();
     }
@@ -1655,7 +1676,7 @@ impl Render for PdfViewer {
             let notes_width = Self::clamp_notes_width(self.notes_width, viewport);
             body = body
                 .child(notes_divider(&theme, cx))
-                .child(notes_pane(&theme, &self.notes, notes_width));
+                .child(notes_pane(&theme, &self.notes, notes_width, cx));
         }
         // Listen for resize drags on the whole row, not just the 5 px
         // divider: a fast cursor can leave the handle between frames.
@@ -1751,7 +1772,12 @@ fn notes_divider(theme: &Theme, cx: &mut Context<PdfViewer>) -> gpui::AnyElement
 }
 
 /// The markdown notes pane at the requested width.
-fn notes_pane(theme: &Theme, notes: &Entity<NotesEditor>, width: f32) -> impl IntoElement {
+fn notes_pane(
+    theme: &Theme,
+    notes: &Entity<NotesEditor>,
+    width: f32,
+    cx: &mut Context<PdfViewer>,
+) -> impl IntoElement {
     div()
         .flex_none()
         .w(px(width))
@@ -1774,11 +1800,41 @@ fn notes_pane(theme: &Theme, notes: &Entity<NotesEditor>, width: f32) -> impl In
                 .child(div().text_color(theme.text).child("Notes"))
                 .child(
                     div()
-                        .text_color(theme.text_muted)
-                        .child("markdown · autosaves"),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(notes_preview_toggle(theme, notes, cx))
+                        .child(
+                            div()
+                                .text_color(theme.text_muted)
+                                .child("autosaves"),
+                        ),
                 ),
         )
         .child(div().flex_1().min_h_0().child(notes.clone()))
+}
+
+/// The Preview/Edit switch in the notes header.
+fn notes_preview_toggle(
+    theme: &Theme,
+    notes: &Entity<NotesEditor>,
+    cx: &mut Context<PdfViewer>,
+) -> gpui::AnyElement {
+    let preview = notes.read(cx).preview();
+    div()
+        .flex_none()
+        .px_2()
+        .py_0p5()
+        .rounded_md()
+        .text_color(theme.accent)
+        .hover(|this| this.bg(theme.element_hover).cursor_pointer())
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(PdfViewer::toggle_notes_preview),
+        )
+        .child(if preview { "Edit" } else { "Preview" })
+        .into_any_element()
 }
 
 /// What you see when no document is open.

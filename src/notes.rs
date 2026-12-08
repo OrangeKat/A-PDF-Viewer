@@ -14,11 +14,12 @@ use std::{ops::Range, path::PathBuf, time::Duration};
 use unicode_segmentation::UnicodeSegmentation;
 
 use gpui::{
-    App, Bounds, Context, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
-    Focusable, Font, FontStyle, FontWeight, GlobalElementId, IntoElement, KeyBinding, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    Render, ScrollHandle, SharedString, ShapedLine, Style, TextRun, UTF16Selection, WeakEntity,
-    Window, actions, div, fill, point, prelude::*, px, relative, size,
+    AnyElement, App, Bounds, Context, Element, ElementId, ElementInputHandler, Entity,
+    EntityInputHandler, Focusable, Font, FontStyle, FontWeight, GlobalElementId, IntoElement,
+    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    Pixels, Point, Render, ScrollHandle, SharedString, ShapedLine, Style, StyledText, TextRun,
+    UTF16Selection, WeakEntity, Window, actions, div, fill, point, prelude::*, px, relative,
+    size,
 };
 
 use crate::{markdown, theme, theme::Theme, viewer::PdfViewer};
@@ -67,6 +68,8 @@ pub struct NotesEditor {
     is_selecting: bool,
     file: Option<PathBuf>,
     autosave: Option<gpui::Task<()>>,
+    /// Show the rendered markdown instead of the source editor.
+    preview: bool,
     // Layout stashed by the element's last paint, used for mouse mapping.
     last_lines: Vec<Option<ShapedLine>>,
     last_line_heights: Vec<Pixels>,
@@ -85,6 +88,7 @@ impl NotesEditor {
             is_selecting: false,
             file: None,
             autosave: None,
+            preview: false,
             last_lines: Vec::new(),
             last_line_heights: Vec::new(),
             last_bounds: None,
@@ -136,6 +140,22 @@ impl NotesEditor {
     /// The current notes source. Used by the review export.
     pub fn content(&self) -> &str {
         &self.content
+    }
+
+    /// True when the pane shows the rendered markdown preview.
+    pub fn preview(&self) -> bool {
+        self.preview
+    }
+
+    /// Switches between source editing and rendered preview. Returns the new
+    /// state so the caller can move focus appropriately.
+    pub fn toggle_preview(&mut self, cx: &mut Context<Self>) -> bool {
+        self.preview = !self.preview;
+        self.is_selecting = false;
+        // The two modes have different content heights; start at the top.
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+        self.preview
     }
 
     /// Writes the buffer to the sidecar file, if one is set.
@@ -582,8 +602,11 @@ impl EntityInputHandler for NotesEditor {
 }
 
 impl Render for NotesEditor {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::dark();
+        if self.preview {
+            return preview_pane(&theme, &self.content, window, &self.scroll).into_any_element();
+        }
         div()
             .id("notes-editor")
             .key_context(KEY_CONTEXT)
@@ -627,7 +650,148 @@ impl Render for NotesEditor {
                     .p_2()
                     .child(NotesElement { editor: cx.entity() }),
             )
+            .into_any_element()
     }
+}
+
+/// Rendered markdown: source markers hidden, block styles applied, and text
+/// wrapped at the pane width.
+fn preview_pane(
+    theme: &Theme,
+    source: &str,
+    window: &Window,
+    scroll: &ScrollHandle,
+) -> impl IntoElement {
+    let base_font = window.text_style().font();
+    let base_size = window.text_style().font_size.to_pixels(window.rem_size());
+    let raw_lines: Vec<&str> = source.split('\n').collect();
+    let parsed = markdown::parse_document(source);
+
+    let mut body = div().flex().flex_col().gap_2().p_3().w_full();
+    for (index, line) in parsed.iter().enumerate() {
+        let raw = raw_lines.get(index).copied().unwrap_or("");
+        if let Some(child) = preview_line(theme, &base_font, base_size, raw, line) {
+            body = body.child(child);
+        }
+    }
+
+    div()
+        .id("notes-preview")
+        .size_full()
+        .min_h_0()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .bg(theme.surface)
+        .text_color(theme.text)
+        .text_sm()
+        .child(body)
+}
+
+/// One rendered source line. Returns `None` for fence markers, which should
+/// not appear in a rendered view.
+fn preview_line(
+    theme: &Theme,
+    base_font: &Font,
+    base_size: Pixels,
+    raw: &str,
+    line: &markdown::Line,
+) -> Option<AnyElement> {
+    use markdown::{BlockKind, InlineStyle};
+
+    if line.kind == BlockKind::Fence {
+        return None;
+    }
+
+    let code = line.kind == BlockKind::Code;
+    let quote = line.kind == BlockKind::Quote;
+    let bullet = line.kind == BlockKind::Bullet;
+
+    let mut text = String::new();
+    let mut runs: Vec<TextRun> = Vec::new();
+
+    if bullet {
+        let marker = "• ";
+        text.push_str(marker);
+        runs.push(TextRun {
+            len: marker.len(),
+            font: base_font.clone(),
+            color: theme::translucent(theme.text_muted, 0.9),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        });
+    }
+
+    for inline in &line.inlines {
+        // Markers (`**`, `#`, `` ` ``, `-`) are source syntax, not content.
+        if inline.style == InlineStyle::Marker {
+            continue;
+        }
+        let Some(fragment) = raw.get(inline.start..inline.end) else {
+            continue;
+        };
+        if fragment.is_empty() {
+            continue;
+        }
+
+        let mut font = base_font.clone();
+        match (line.kind, inline.style) {
+            (BlockKind::Heading { .. }, _) => font.weight = FontWeight::BOLD,
+            (_, InlineStyle::Bold) => font.weight = FontWeight::BOLD,
+            (_, InlineStyle::Italic) => font.style = FontStyle::Italic,
+            _ => {}
+        }
+        let color = if quote {
+            theme.text_muted.into()
+        } else if code || inline.style == InlineStyle::Code {
+            theme.accent.into()
+        } else {
+            theme.text.into()
+        };
+        let background = (code || inline.style == InlineStyle::Code)
+            .then(|| theme::translucent(theme.text, 0.08));
+
+        text.push_str(fragment);
+        runs.push(TextRun {
+            len: fragment.len(),
+            font,
+            color,
+            background_color: background,
+            underline: None,
+            strikethrough: None,
+        });
+    }
+
+    if text.is_empty() {
+        // A blank source line becomes vertical rhythm rather than an empty
+        // text row.
+        return Some(div().h(px(base_size.to_f64() as f32 * 0.6)).into_any_element());
+    }
+
+    let size = px(base_size.to_f64() as f32 * line.size_scale());
+    let styled = StyledText::new(text).with_runs(runs);
+    let mut row = div()
+        .w_full()
+        .min_w_0()
+        .text_size(size)
+        .child(styled);
+
+    if quote {
+        row = row
+            .pl_3()
+            .border_l_2()
+            .border_color(theme.accent)
+            .text_color(theme.text_muted);
+    }
+    if code {
+        row = row
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .bg(theme::translucent(theme.text, 0.05));
+    }
+
+    Some(row.into_any_element())
 }
 
 impl Focusable for NotesEditor {
